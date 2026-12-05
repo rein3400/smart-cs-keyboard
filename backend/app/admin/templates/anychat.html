@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="grid lg:grid-cols-2 gap-6">
+  <section class="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
+    <div>
+      <h2 class="font-semibold text-sm text-amber-300">Konfigurasi Webhook AnyChat.one & WA Cloud API</h2>
+      <p class="text-xs text-slate-400 mt-1">Arahkan Webhook / External Request AnyChat.one ke endpoint berikut dengan header <code class="text-amber-200">X-AnyChat-Secret</code>.</p>
+    </div>
+    <div class="space-y-2 text-xs font-mono">
+      <div class="p-3 rounded-lg bg-slate-950 border border-slate-800">
+        <div class="text-slate-400 mb-1">1. Inbound Feed (untuk Active Chats VN Picker di Android IME):</div>
+        <div class="text-emerald-300 break-all">POST {{ public_base_url }}/api/v1/webhooks/anychat</div>
+      </div>
+      <div class="p-3 rounded-lg bg-slate-950 border border-slate-800">
+        <div class="text-slate-400 mb-1">2. Track 2 Humanized Auto-Reply (Bubble Split + Delay + Handover):</div>
+        <div class="text-cyan-300 break-all">POST {{ public_base_url }}/api/v1/webhooks/anychat/auto-reply</div>
+      </div>
+    </div>
+    <div class="flex gap-2 text-xs">
+      <span class="px-2.5 py-1 rounded-lg {{ 'bg-emerald-500/20 text-emerald-300' if wa_configured else 'bg-slate-800 text-slate-400' }}">WA Cloud Direct API: {{ 'AKTIF' if wa_configured else 'Dry-Run (Set WA_CLOUD_*)' }}</span>
+      <span class="px-2.5 py-1 rounded-lg {{ 'bg-emerald-500/20 text-emerald-300' if anychat_configured else 'bg-slate-800 text-slate-400' }}">AnyChat Outbound API: {{ 'AKTIF' if anychat_configured else 'Dry-Run (Set ANYCHAT_API_*)' }}</span>
+    </div>
+
+    <div class="pt-3 border-t border-slate-800 space-y-2">
+      <h3 class="font-semibold text-xs text-slate-200">Simulator Track 2: Auto-Reply vs Handover</h3>
+      <form hx-post="/admin/partials/anychat-sim" hx-target="#anychat-sim-res" hx-swap="innerHTML" class="space-y-2">
+        <input name="message" required placeholder="Coba ketik chat peserta (FAQ vs komplain vs di luar topik)..." class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs" />
+        <button class="w-full py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs">Tes Keputusan Auto-Reply / Handover</button>
+      </form>
+      <div id="anychat-sim-res"></div>
+    </div>
+  </section>
+
+  <section class="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+    <h2 class="font-semibold text-sm">Active Conversations Cache (Top 5 tampil di Keyboard VN Drawer)</h2>
+    {% if convs %}
+    <div class="space-y-2">
+      {% for c in convs %}
+      <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs space-y-1">
+        <div class="flex justify-between">
+          <span class="font-semibold text-white">{{ c.contact_name }} <span class="text-slate-400 font-mono">({{ c.phone_masked }})</span></span>
+          <span class="text-slate-500 font-mono">{{ c.external_conv_id }}</span>
+        </div>
+        <p class="text-slate-300">{{ c.last_snippet }}</p>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="p-6 text-center rounded-xl bg-slate-950 border border-dashed border-slate-800 text-xs text-slate-400">
+      Belum ada percakapan masuk dari webhook AnyChat.one. Setelah webhook aktif, 5 chat terbaru otomatis muncul di tombol "Kirim VN via AnyChat" pada Android IME.
+    </div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

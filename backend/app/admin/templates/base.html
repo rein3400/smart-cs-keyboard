@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Smart CS AI Keyboard — {{ brand.name }}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/htmx.org@2.0.3"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased">
+  <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-20">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-cyan-500 flex items-center justify-center font-bold text-slate-950">CS</div>
+        <div>
+          <h1 class="font-bold text-sm sm:text-base tracking-tight">Smart CS AI Keyboard</h1>
+          <p class="text-xs text-slate-400">{{ brand.name }} • Android IME + Voice Note + AnyChat Bridge</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-3">
+        <span class="hidden sm:inline text-xs text-slate-400">{{ admin.full_name }} ({{ admin.email }})</span>
+        <form method="post" action="/admin/logout">
+          <button class="px-3 py-1.5 rounded-lg text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700">Logout</button>
+        </form>
+      </div>
+    </div>
+    <nav class="max-w-6xl mx-auto px-4 flex gap-1 overflow-x-auto text-xs font-medium">
+      <a href="/admin" class="px-4 py-2.5 border-b-2 {{ 'border-emerald-400 text-emerald-300' if active_tab=='faqs' else 'border-transparent text-slate-400 hover:text-slate-200' }}">Knowledge Base & Recall ({{ faq_cnt }})</a>
+      <a href="/admin/voice" class="px-4 py-2.5 border-b-2 {{ 'border-pink-400 text-pink-300' if active_tab=='voice' else 'border-transparent text-slate-400 hover:text-slate-200' }}">Voice Studio & Dictionary ({{ persona_cnt }})</a>
+      <a href="/admin/users" class="px-4 py-2.5 border-b-2 {{ 'border-cyan-400 text-cyan-300' if active_tab=='users' else 'border-transparent text-slate-400 hover:text-slate-200' }}">Tim CS & Remote Revoke ({{ user_cnt }})</a>
+      <a href="/admin/anychat" class="px-4 py-2.5 border-b-2 {{ 'border-amber-400 text-amber-300' if active_tab=='anychat' else 'border-transparent text-slate-400 hover:text-slate-200' }}">AnyChat.one & Auto-Reply ({{ conv_cnt }})</a>
+    </nav>
+  </header>
+
+  <main class="max-w-6xl mx-auto px-4 py-6 space-y-6">
+    <section class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div class="p-4 rounded-xl bg-slate-900 border border-slate-800">
+        <div class="text-xs text-slate-400">Active FAQs (Synced)</div>
+        <div class="text-2xl font-bold text-emerald-400 mt-1">{{ faq_cnt }}</div>
+      </div>
+      <div class="p-4 rounded-xl bg-slate-900 border border-slate-800">
+        <div class="text-xs text-slate-400">Voice Personas</div>
+        <div class="text-2xl font-bold text-pink-400 mt-1">{{ persona_cnt }}</div>
+      </div>
+      <div class="p-4 rounded-xl bg-slate-900 border border-slate-800">
+        <div class="text-xs text-slate-400">Active CS Agents</div>
+        <div class="text-2xl font-bold text-cyan-400 mt-1">{{ user_cnt }}</div>
+      </div>
+      <div class="p-4 rounded-xl bg-slate-900 border border-slate-800">
+        <div class="text-xs text-slate-400">Zero-PII Events</div>
+        <div class="text-2xl font-bold text-amber-400 mt-1">{{ event_cnt }}</div>
+      </div>
+    </section>
+
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

@@ -1,0 +1,38 @@
+[project]
+name = "smart-cs-backend"
+version = "1.0.0"
+description = "Smart CS AI Keyboard (Android IME) + Voice Note Engine + AnyChat.one Bridge for OSEE"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "aiosqlite>=0.20.0",
+    "alembic>=1.14.0",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.6.0",
+    "PyJWT>=2.9.0",
+    "argon2-cffi>=23.1.0",
+    "python-multipart>=0.0.12",
+    "httpx>=0.27.2",
+    "jinja2>=3.1.4",
+    "edge-tts>=6.1.12",
+    "imageio-ffmpeg>=0.5.1",
+    "numpy>=2.0.0",
+]
+
+[project.optional-dependencies]
+postgres = [
+    "asyncpg>=0.30.0",
+    "pgvector>=0.3.6",
+]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["."]

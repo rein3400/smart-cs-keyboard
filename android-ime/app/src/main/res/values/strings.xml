@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OSEE Smart CS Keyboard</string>
+    <string name="ime_name">OSEE Smart CS AI Keyboard</string>
+    <string name="ime_subtype_id">Bahasa Indonesia (OSEE CS)</string>
+</resources>

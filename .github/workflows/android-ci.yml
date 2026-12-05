@@ -1,0 +1,31 @@
+name: Android IME CI (JUnit + APK Build)
+
+on:
+  push:
+    paths: ["android-ime/**", ".github/workflows/android-ci.yml"]
+  pull_request:
+    paths: ["android-ime/**", ".github/workflows/android-ci.yml"]
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Make gradlew executable
+        working-directory: android-ime
+        run: chmod +x gradlew
+      - name: Run Android JUnit Security & Offline Matcher Tests
+        working-directory: android-ime
+        run: ./gradlew testDebugUnitTest --no-daemon
+      - name: Build Debug APK
+        working-directory: android-ime
+        run: ./gradlew assembleDebug --no-daemon
+      - name: Upload OSEE Smart CS Keyboard APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: osee-smart-cs-keyboard-debug-apk
+          path: android-ime/app/build/outputs/apk/debug/app-debug.apk
