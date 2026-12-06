@@ -1,6 +1,10 @@
+[build-system]
+requires = ["setuptools>=69.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "smart-cs-backend"
-version = "1.0.0"
+version = "1.1.0"
 description = "Smart CS AI Keyboard (Android IME) + Voice Note Engine + AnyChat.one Bridge for OSEE"
 requires-python = ">=3.11"
 dependencies = [
@@ -30,6 +34,10 @@ dev = [
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
 ]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

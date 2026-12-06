@@ -24,10 +24,12 @@ async def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("LLM_PROVIDER", "deterministic")
     monkeypatch.setenv("TTS_PROVIDER", "mock_tone")
 
+    from app.auth.rate_limit import login_rate_limiter
     from app.config import get_settings
     from app.db import init_db, reset_engine
     from app.main import create_app
 
+    login_rate_limiter.clear_all()
     get_settings.cache_clear()
     await reset_engine()
     app = create_app()

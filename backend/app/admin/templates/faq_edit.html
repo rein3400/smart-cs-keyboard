@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="max-w-2xl mx-auto card rounded-2xl p-6 space-y-5">
+  <div class="flex items-center justify-between border-b border-[#F2F4F7] pb-4">
+    <div>
+      <h2 class="font-bold text-base text-[#101828]">Edit FAQ <span class="font-mono text-brand-700 ml-1">{{ faq.shortcut }}</span></h2>
+      <p class="text-xs text-[#667085] mt-0.5">Menyimpan otomatis menaikkan versi delta sync ke seluruh HP CS dan me-reindex contoh pertanyaan.</p>
+    </div>
+    <a href="/admin" class="px-3 py-1.5 rounded-lg border border-[#D0D5DD] bg-white hover:bg-[#F9FAFB] text-xs font-medium text-[#344054]">Kembali</a>
+  </div>
+
+  <form method="post" action="/admin/faqs/{{ faq.id }}/edit" class="space-y-4 text-xs">
+    <div class="grid grid-cols-2 gap-3">
+      <div class="space-y-1">
+        <label class="block font-semibold text-[#344054]">Shortcut</label>
+        <input name="shortcut" required value="{{ faq.shortcut }}" class="input-ui w-full px-3 py-2 rounded-lg font-mono" />
+      </div>
+      <div class="space-y-1">
+        <label class="block font-semibold text-[#344054]">Kategori</label>
+        <select name="category" class="input-ui w-full px-3 py-2 rounded-lg">
+          {% for cat in ['pendaftaran', 'jadwal', 'pembayaran', 'teknis', 'komplain'] %}
+          <option value="{{ cat }}" {{ 'selected' if faq.category == cat else '' }}>{{ cat }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <div class="space-y-1">
+      <label class="block font-semibold text-[#344054]">Judul FAQ</label>
+      <input name="title" required value="{{ faq.title }}" class="input-ui w-full px-3 py-2 rounded-lg" />
+    </div>
+
+    <div class="space-y-1">
+      <label class="block font-semibold text-[#344054]">Jawaban Resmi CS (Teks WhatsApp)</label>
+      <textarea name="answer_text" rows="4" required class="input-ui w-full p-3 rounded-lg">{{ faq.answer_text }}</textarea>
+    </div>
+
+    <div class="space-y-1">
+      <label class="block font-semibold text-[#344054]">Override Teks Voice Note <span class="font-normal text-[#667085]">(Opsional)</span></label>
+      <textarea name="tts_override" rows="2" class="input-ui w-full p-3 rounded-lg">{{ faq.tts_override or '' }}</textarea>
+    </div>
+
+    <div class="space-y-1">
+      <label class="block font-semibold text-[#344054]">Variasi Pertanyaan Slang Peserta <span class="font-normal text-[#667085]">(1 baris = 1 contoh)</span></label>
+      <textarea name="utterances" rows="5" class="input-ui w-full p-3 rounded-lg">{{ utterances_text }}</textarea>
+    </div>
+
+    <div class="flex justify-end gap-2 pt-3 border-t border-[#F2F4F7]">
+      <a href="/admin" class="px-4 py-2 rounded-xl border border-[#D0D5DD] bg-white hover:bg-[#F9FAFB] text-[#344054] font-medium">Batal</a>
+      <button type="submit" class="px-5 py-2 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold">Simpan &amp; Auto-Reindex</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

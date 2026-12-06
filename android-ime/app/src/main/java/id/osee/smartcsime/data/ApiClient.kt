@@ -25,6 +25,17 @@ class ApiClient(
         .writeTimeout(25, TimeUnit.SECONDS)
         .build()
 
+    fun healthCheck(): String {
+        val t0 = System.currentTimeMillis()
+        val req = Request.Builder().url("${prefs.baseUrl}/healthz").get().build()
+        http.newCall(req).execute().use { resp ->
+            val txt = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+            val ms = System.currentTimeMillis() - t0
+            return "Terhubung (${ms} ms) • $txt"
+        }
+    }
+
     fun login(email: String, password: String): LoginResponseDto {
         val body = gson.toJson(mapOf("email" to email, "password" to password)).toRequestBody(jsonMedia)
         val req = Request.Builder().url("${prefs.baseUrl}/api/v1/auth/login").post(body).build()

@@ -14,7 +14,14 @@ DEFAULT_ALLOWED_PACKAGES: List[str] = [
     "com.facebook.orca",
     "one.anychat.app",
     "com.anychat.app",
+    "id.osee.smartcsime",
 ]
+
+_INSECURE_SECRET_PREFIXES = (
+    "dev-insecure",
+    "change-me",
+    "secret",
+)
 
 
 class Settings(BaseSettings):
@@ -30,6 +37,10 @@ class Settings(BaseSettings):
     audio_cache_dir: str = "./data/audio_cache"
     audio_ttl_hours: int = 24
     public_base_url: str = "http://127.0.0.1:8000"
+    apk_download_url: str = (
+        "https://github.com/rein3400/smart-cs-keyboard/releases/download/v1.1.0/"
+        "osee-smart-cs-keyboard-v1.1.0.apk"
+    )
 
     bootstrap_admin_email: str = "admin@osee.co.id"
     bootstrap_admin_password: str = "ChangeMe123!"
@@ -67,3 +78,14 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def validate_runtime_security() -> None:
+    """Fail fast on production boot if SECRET_KEY is missing, too short, or still default."""
+    settings = get_settings()
+    if settings.app_env.lower() == "production":
+        key = (settings.secret_key or "").strip()
+        if len(key) < 32 or any(key.lower().startswith(p) for p in _INSECURE_SECRET_PREFIXES):
+            raise RuntimeError(
+                "INSECURE_SECRET_KEY: Set a unique >=32-char SECRET_KEY env var for APP_ENV=production."
+            )

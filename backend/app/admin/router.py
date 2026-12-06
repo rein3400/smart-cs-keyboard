@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import csv
+import io
 from pathlib import Path
 from typing import Annotated, Optional
 
-from fastapi import APIRouter, Cookie, Depends, Form, Request, status
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, Cookie, Depends, File, Form, Request, UploadFile, status
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +21,7 @@ from app.models import (
     ActiveConversation,
     Brand,
     Faq,
+    FaqUtterance,
     PronunciationRule,
     UsageEvent,
     User,
@@ -87,6 +90,22 @@ async def root_redirect():
     return RedirectResponse(url="/admin", status_code=status.HTTP_302_FOUND)
 
 
+@router.get("/download", response_class=HTMLResponse)
+async def mobile_apk_download_page(request: Request):
+    settings = get_settings()
+    server_url = settings.public_base_url.rstrip("/")
+    if server_url == "http://127.0.0.1:8000":
+        server_url = str(request.base_url).rstrip("/")
+    return templates.TemplateResponse(
+        request,
+        "download.html",
+        {
+            "apk_download_url": settings.apk_download_url,
+            "server_url": server_url,
+        },
+    )
+
+
 @router.get("/admin/login", response_class=HTMLResponse)
 async def admin_login_page(request: Request, error: Optional[str] = None):
     return templates.TemplateResponse(request, "login.html", {"error": error})
@@ -111,7 +130,14 @@ async def admin_login_submit(
         )
     tok = create_token(user, "access")
     resp = RedirectResponse(url="/admin", status_code=status.HTTP_303_SEE_OTHER)
-    resp.set_cookie("admin_session", tok, httponly=True, samesite="lax", max_age=3600 * 8)
+    resp.set_cookie(
+        "admin_session",
+        tok,
+        httponly=True,
+        secure=(get_settings().app_env.lower() == "production"),
+        samesite="lax",
+        max_age=3600 * 8,
+    )
     return resp
 
 
@@ -198,6 +224,143 @@ async def admin_faq_create(
     return RedirectResponse(url="/admin", status_code=status.HTTP_303_SEE_OTHER)
 
 
+@router.get("/admin/faqs/template.csv")
+async def admin_faq_csv_template(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    admin_session: Annotated[Optional[str], Cookie()] = None,
+):
+    admin = await _get_admin_from_cookie(session, admin_session)
+    if admin is None:
+        return RedirectResponse(url="/admin/login", status_code=status.HTTP_303_SEE_OTHER)
+    sample = (
+        "shortcut,category,title,answer_text,utterances\n"
+        "/biaya-itp,pembayaran,Biaya Tes TOEFL ITP,\"Halo Kak, biaya tes TOEFL ITP Rp 650.000.\",\"harga itp brp|biaya toefl itp\"\n"
+    )
+    return PlainTextResponse(
+        content=sample,
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="osee-faq-template.csv"'},
+    )
+
+
+@router.post("/admin/faqs/import-csv")
+async def admin_faq_import_csv(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    admin_session: Annotated[Optional[str], Cookie()] = None,
+    file: UploadFile = File(...),
+):
+    admin = await _get_admin_from_cookie(session, admin_session)
+    if admin is None:
+        return RedirectResponse(url="/admin/login", status_code=status.HTTP_303_SEE_OTHER)
+    raw = (await file.read()).decode("utf-8-sig", errors="replace")
+    reader = csv.DictReader(io.StringIO(raw))
+    required = {"shortcut", "category", "title", "answer_text"}
+    if reader.fieldnames and required.issubset(set(reader.fieldnames)):
+        for row in reader:
+            shortcut = _normalize_shortcut(row["shortcut"])
+            if len(shortcut) < 2 or not (row["answer_text"] or "").strip():
+                continue
+            utts = [u.strip() for u in (row.get("utterances") or "").split("|") if u.strip()]
+            existing = (
+                await session.execute(
+                    select(Faq).where(Faq.brand_id == admin.default_brand_id, Faq.shortcut == shortcut)
+                )
+            ).scalar_one_or_none()
+            ver = await next_faq_version(session, admin.default_brand_id)
+            if existing is None:
+                faq = Faq(
+                    brand_id=admin.default_brand_id,
+                    shortcut=shortcut,
+                    category=row["category"].strip().lower(),
+                    title=row["title"].strip(),
+                    answer_text=row["answer_text"].strip(),
+                    tts_override=(row.get("tts_override") or "").strip() or None,
+                    version=ver,
+                    is_deleted=False,
+                    updated_by=admin.id,
+                )
+                session.add(faq)
+                await session.flush()
+            else:
+                faq = existing
+                faq.category = row["category"].strip().lower()
+                faq.title = row["title"].strip()
+                faq.answer_text = row["answer_text"].strip()
+                faq.is_deleted = False
+                faq.version = ver
+                faq.updated_by = admin.id
+                faq.updated_at = utcnow()
+            await _reindex_utterances(session, faq, utts)
+        await session.commit()
+    return RedirectResponse(url="/admin", status_code=status.HTTP_303_SEE_OTHER)
+
+
+@router.get("/admin/faqs/{faq_id}/edit", response_class=HTMLResponse)
+async def admin_faq_edit_page(
+    faq_id: str,
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    admin_session: Annotated[Optional[str], Cookie()] = None,
+):
+    admin = await _get_admin_from_cookie(session, admin_session)
+    if admin is None:
+        return RedirectResponse(url="/admin/login", status_code=status.HTTP_303_SEE_OTHER)
+    faq = (
+        await session.execute(select(Faq).where(Faq.id == faq_id, Faq.brand_id == admin.default_brand_id))
+    ).scalar_one_or_none()
+    if faq is None:
+        return RedirectResponse(url="/admin", status_code=status.HTTP_303_SEE_OTHER)
+    utts = (
+        await session.execute(select(FaqUtterance).where(FaqUtterance.faq_id == faq.id))
+    ).scalars().all()
+    utt_lines = [u.utterance_text for u in utts if u.utterance_text.strip().lower() != faq.title.strip().lower()]
+    stats = await _common_stats(session, admin.default_brand_id)
+    return templates.TemplateResponse(
+        request,
+        "faq_edit.html",
+        {
+            "active_tab": "faqs",
+            "admin": admin,
+            "faq": faq,
+            "utterances_text": "\n".join(utt_lines),
+            **stats,
+        },
+    )
+
+
+@router.post("/admin/faqs/{faq_id}/edit")
+async def admin_faq_edit_submit(
+    faq_id: str,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    admin_session: Annotated[Optional[str], Cookie()] = None,
+    shortcut: str = Form(...),
+    category: str = Form(...),
+    title: str = Form(...),
+    answer_text: str = Form(...),
+    tts_override: str = Form(default=""),
+    utterances: str = Form(default=""),
+):
+    admin = await _get_admin_from_cookie(session, admin_session)
+    if admin is None:
+        return RedirectResponse(url="/admin/login", status_code=status.HTTP_303_SEE_OTHER)
+    faq = (
+        await session.execute(select(Faq).where(Faq.id == faq_id, Faq.brand_id == admin.default_brand_id))
+    ).scalar_one_or_none()
+    if faq is not None:
+        faq.shortcut = _normalize_shortcut(shortcut)
+        faq.category = category.strip().lower()
+        faq.title = title.strip()
+        faq.answer_text = answer_text.strip()
+        faq.tts_override = tts_override.strip() or None
+        faq.version = await next_faq_version(session, admin.default_brand_id)
+        faq.updated_by = admin.id
+        faq.updated_at = utcnow()
+        utt_list = [line.strip() for line in utterances.splitlines() if line.strip()]
+        await _reindex_utterances(session, faq, utt_list)
+        await session.commit()
+    return RedirectResponse(url="/admin", status_code=status.HTTP_303_SEE_OTHER)
+
+
 @router.post("/admin/faqs/{faq_id}/delete")
 async def admin_faq_delete(
     faq_id: str,
@@ -235,16 +398,16 @@ async def admin_recall_test_partial(
     for idx, c in enumerate(cands, 1):
         pct = int(round(c.score * 100))
         items_html.append(
-            f"<div class='p-3 rounded-lg bg-slate-900 border border-slate-700'>"
+            f"<div class='p-3 rounded-xl bg-[#F9FAFB] border border-[#E4E7EC]'>"
             f"<div class='flex items-center justify-between text-xs mb-1'>"
-            f"<span class='font-mono text-emerald-400'>#{idx} {c.shortcut}</span>"
-            f"<span class='px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300'>{pct}% ({c.match_reason})</span>"
+            f"<span class='font-mono font-semibold text-[#0F766E]'>#{idx} {c.shortcut}</span>"
+            f"<span class='px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-medium'>{pct}%</span>"
             f"</div>"
-            f"<div class='font-semibold text-sm text-white'>{c.title}</div>"
-            f"<p class='text-xs text-slate-300 mt-1'>{c.answer_text}</p>"
+            f"<div class='font-semibold text-xs text-[#101828]'>{c.title}</div>"
+            f"<p class='text-xs text-[#475467] mt-1 leading-relaxed'>{c.answer_text}</p>"
             f"</div>"
         )
-    header = f"<div class='text-xs text-slate-400 mb-2'>Latency: <strong class='text-emerald-300'>{ms} ms</strong> — Zero-PII (query tidak disimpan)</div>"
+    header = f"<div class='text-[11px] text-[#667085] mb-2'>Latency: <strong class='text-[#0F766E]'>{ms} ms</strong> • Zero-PII</div>"
     return HTMLResponse(header + "<div class='space-y-2'>" + "".join(items_html) + "</div>")
 
 
@@ -343,12 +506,12 @@ async def admin_tts_test_partial(
     )
     url = f"/api/v1/voice/audio/{clip.id}.ogg"
     return HTMLResponse(
-        f"<div class='p-4 rounded-xl bg-slate-900 border border-slate-700 space-y-2'>"
-        f"<div class='flex items-center justify-between text-xs text-slate-400'>"
-        f"<span>Provider: <strong class='text-pink-400'>{provider}</strong> ({persona.label})</span>"
-        f"<span>{clip.duration_ms/1000:.1f}s | {ms} ms | cache={'HIT' if hit else 'MISS'}</span>"
+        f"<div class='p-4 rounded-xl bg-[#F9FAFB] border border-[#E4E7EC] space-y-2'>"
+        f"<div class='flex items-center justify-between text-xs text-[#667085]'>"
+        f"<span>Provider: <strong class='text-[#0F766E]'>{provider}</strong> ({persona.label})</span>"
+        f"<span class='font-mono'>{clip.duration_ms/1000:.1f}s • {ms} ms • {'HIT' if hit else 'MISS'}</span>"
         f"</div>"
-        f"<div class='text-xs text-slate-300'><span class='text-slate-500'>Normalized ID:</span> {norm}</div>"
+        f"<div class='text-xs text-[#344054]'><span class='text-[#667085]'>Normalized ID:</span> {norm}</div>"
         f"<audio controls src='{url}' class='w-full mt-2'></audio>"
         f"</div>"
     )
@@ -480,19 +643,19 @@ async def admin_anychat_sim_partial(
     reason = detect_handover_trigger(message, top.category if top else None, top.score if top else 0.0)
     if reason or top is None:
         return HTMLResponse(
-            f"<div class='p-4 rounded-xl bg-amber-500/10 border border-amber-500/40'>"
-            f"<div class='text-xs font-semibold text-amber-300'>ACTION: HANDOVER TO HUMAN CS ({reason}) — {ms} ms</div>"
-            f"<p class='text-xs text-slate-300 mt-1'>Bot otomatis diam dan chat dialihkan ke Live Chat AnyChat.one untuk dibalas CS dengan Smart Keyboard.</p>"
+            f"<div class='p-4 rounded-xl bg-amber-50 border border-amber-200'>"
+            f"<div class='text-xs font-bold text-amber-800'>HANDOVER TO HUMAN CS ({reason}) • {ms} ms</div>"
+            f"<p class='text-xs text-amber-700 mt-1'>Bot otomatis diam dan chat dialihkan ke Live Chat AnyChat.one untuk dibalas CS dengan Smart Keyboard.</p>"
             f"</div>"
         )
     bubbles = split_into_human_bubbles(top.answer_text)
     bub_html = "".join(
-        f"<div class='p-2.5 rounded-lg bg-emerald-600/20 border border-emerald-500/30 text-xs text-slate-100'>"
-        f"<span class='text-emerald-300 font-mono'>[+{b['delay_seconds']}s]</span> {b['text']}</div>"
+        f"<div class='p-2.5 rounded-lg bg-white border border-emerald-200 text-xs text-[#101828]'>"
+        f"<span class='text-[#0F766E] font-mono font-semibold'>[+{b['delay_seconds']}s]</span> {b['text']}</div>"
         for b in bubbles
     )
     return HTMLResponse(
-        f"<div class='p-4 rounded-xl bg-slate-900 border border-emerald-500/40 space-y-2'>"
-        f"<div class='text-xs font-semibold text-emerald-300'>ACTION: HUMANIZED AUTO-REPLY ({top.shortcut}, conf {int(top.score*100)}%, {ms} ms)</div>"
+        f"<div class='p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2'>"
+        f"<div class='text-xs font-bold text-emerald-800'>AUTO-REPLY ({top.shortcut}, {int(top.score*100)}%, {ms} ms)</div>"
         f"{bub_html}</div>"
     )

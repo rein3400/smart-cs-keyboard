@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimalist crisp keyboard silhouette + AI spark -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M28,39 L80,39 A7,7 0 0,1 87,46 L87,68 A7,7 0 0,1 80,75 L28,75 A7,7 0 0,1 21,68 L21,46 A7,7 0 0,1 28,39 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M31,48 h6 v5 h-6 z M41,48 h6 v5 h-6 z M51,48 h6 v5 h-6 z M61,48 h6 v5 h-6 z M71,48 h6 v5 h-6 z" />
+    <path
+        android:fillColor="#5EEAD4"
+        android:pathData="M36,61 h36 v5 h-36 z" />
+    <path
+        android:fillColor="#5EEAD4"
+        android:pathData="M78,24 L80.5,29.5 L86,32 L80.5,34.5 L78,40 L75.5,34.5 L70,32 L75.5,29.5 Z" />
+</vector>

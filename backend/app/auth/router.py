@@ -2,11 +2,12 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.rate_limit import login_rate_limiter
 from app.auth.security import (
     create_token,
     get_current_user,
@@ -72,12 +73,24 @@ async def _to_user_public(user: User, session: AsyncSession) -> UserPublic:
 
 
 @router.post("/api/v1/auth/login", response_model=TokenResponse)
-async def login(payload: LoginRequest, session: Annotated[AsyncSession, Depends(get_session)]):
-    res = await session.execute(select(User).where(User.email == payload.email.strip().lower()))
+async def login(
+    payload: LoginRequest,
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_session)],
+):
+    email_norm = payload.email.strip().lower()
+    client_ip = request.client.host if request.client else "unknown"
+    rate_key = f"{client_ip}:{email_norm}"
+    if login_rate_limiter.is_limited(rate_key):
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="RATE_LIMITED")
+
+    res = await session.execute(select(User).where(User.email == email_norm))
     user = res.scalar_one_or_none()
     if user is None or not user.is_active or not verify_password(payload.password, user.password_hash):
+        login_rate_limiter.record_failure(rate_key)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="INVALID_CREDENTIALS")
 
+    login_rate_limiter.reset_key(rate_key)
     settings = get_settings()
     return TokenResponse(
         access_token=create_token(user, "access"),

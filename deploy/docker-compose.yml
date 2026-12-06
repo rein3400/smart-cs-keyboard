@@ -29,6 +29,7 @@ services:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-smartcs}:${POSTGRES_PASSWORD:-change_me_pg_password}@postgres:5432/${POSTGRES_DB:-smartcs}
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in Coolify env}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-https://cs-api.osee.co.id}
+      APK_DOWNLOAD_URL: ${APK_DOWNLOAD_URL:-https://github.com/rein3400/smart-cs-keyboard/releases/download/v1.1.0/osee-smart-cs-keyboard-v1.1.0.apk}
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-admin@osee.co.id}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:?Set BOOTSTRAP_ADMIN_PASSWORD}
       BOOTSTRAP_BRAND_SLUG: ${BOOTSTRAP_BRAND_SLUG:-osee}

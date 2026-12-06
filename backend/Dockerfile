@@ -12,15 +12,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-COPY pyproject.toml ./
-RUN pip install --upgrade pip && pip install ".[postgres]"
-
-COPY alembic.ini ./
+COPY pyproject.toml alembic.ini entrypoint.sh ./
 COPY alembic ./alembic
 COPY app ./app
 COPY evals ./evals
 
-RUN useradd --create-home --shell /bin/bash appuser \
+RUN pip install --upgrade pip && pip install ".[postgres]" \
+    && sed -i 's/\r$//' /app/entrypoint.sh \
+    && chmod +x /app/entrypoint.sh \
+    && useradd --create-home --shell /bin/bash appuser \
     && mkdir -p /app/data/audio_cache \
     && chown -R appuser:appuser /app
 
@@ -30,4 +30,4 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD curl -fsS http://127.0.0.1:8000/healthz || exit 1
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["/app/entrypoint.sh"]

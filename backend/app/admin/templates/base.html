@@ -1,58 +1,174 @@
 <!doctype html>
-<html lang="id" class="dark">
+<html lang="id">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Smart CS AI Keyboard — {{ brand.name }}</title>
+  <title>{% block title %}Smart CS AI Keyboard — {{ brand.name }}{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/htmx.org@2.0.3"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+          colors: {
+            brand: {
+              50: '#F0FDFA',
+              100: '#CCFBF1',
+              500: '#14B8A6',
+              600: '#0D9488',
+              700: '#0F766E',
+              800: '#115E59',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body { background: #F8F9FA; color: #101828; }
+    .card { background: #FFFFFF; border: 1px solid #E4E7EC; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04); }
+    .input-ui { background: #FFFFFF; border: 1px solid #D0D5DD; color: #101828; transition: border-color .15s, box-shadow .15s; }
+    .input-ui:focus { outline: none; border-color: #0D9488; box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.12); }
+  </style>
 </head>
-<body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased">
-  <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-20">
-    <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-4">
-      <div class="flex items-center gap-3">
-        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-cyan-500 flex items-center justify-center font-bold text-slate-950">CS</div>
-        <div>
-          <h1 class="font-bold text-sm sm:text-base tracking-tight">Smart CS AI Keyboard</h1>
-          <p class="text-xs text-slate-400">{{ brand.name }} • Android IME + Voice Note + AnyChat Bridge</p>
-        </div>
+<body class="min-h-screen font-sans antialiased">
+  <div class="min-h-screen flex flex-col lg:flex-row">
+    <!-- Left Sidebar -->
+    <aside class="w-full lg:w-64 lg:fixed lg:inset-y-0 bg-white border-b lg:border-b-0 lg:border-r border-[#E4E7EC] flex flex-col z-30">
+      <div class="px-5 py-4 flex items-center justify-between border-b border-[#F2F4F7]">
+        <a href="/admin" class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-[#0F766E] flex items-center justify-center shadow-sm">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="5" width="20" height="14" rx="3"/>
+              <path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M8 13h8"/>
+            </svg>
+          </div>
+          <div class="leading-tight">
+            <div class="font-bold text-sm tracking-tight text-[#101828]">OSEE Smart CS</div>
+            <div class="text-[11px] text-[#667085]">AI Keyboard Console</div>
+          </div>
+        </a>
+        <span class="lg:hidden px-2 py-0.5 rounded-full text-[11px] font-medium bg-brand-50 text-brand-700 border border-brand-100">v1.1</span>
       </div>
-      <div class="flex items-center gap-3">
-        <span class="hidden sm:inline text-xs text-slate-400">{{ admin.full_name }} ({{ admin.email }})</span>
+
+      <nav class="px-3 py-3 flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible flex-1">
+        <div class="hidden lg:block px-2.5 pt-1 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#98A2B3]">Workspace</div>
+
+        <a href="/admin" class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium whitespace-nowrap transition {{ 'bg-brand-50 text-brand-700 font-semibold' if active_tab=='faqs' else 'text-[#475467] hover:bg-[#F2F4F7] hover:text-[#101828]' }}">
+          <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+          <span>Knowledge Base</span>
+          <span class="ml-auto text-[11px] px-1.5 py-0.5 rounded-md {{ 'bg-white text-brand-700 border border-brand-100' if active_tab=='faqs' else 'bg-[#F2F4F7] text-[#667085]' }}">{{ faq_cnt }}</span>
+        </a>
+
+        <a href="/admin/voice" class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium whitespace-nowrap transition {{ 'bg-brand-50 text-brand-700 font-semibold' if active_tab=='voice' else 'text-[#475467] hover:bg-[#F2F4F7] hover:text-[#101828]' }}">
+          <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+          <span>Voice Studio</span>
+          <span class="ml-auto text-[11px] px-1.5 py-0.5 rounded-md {{ 'bg-white text-brand-700 border border-brand-100' if active_tab=='voice' else 'bg-[#F2F4F7] text-[#667085]' }}">{{ persona_cnt }}</span>
+        </a>
+
+        <a href="/admin/users" class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium whitespace-nowrap transition {{ 'bg-brand-50 text-brand-700 font-semibold' if active_tab=='users' else 'text-[#475467] hover:bg-[#F2F4F7] hover:text-[#101828]' }}">
+          <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span>Tim CS &amp; Akses</span>
+          <span class="ml-auto text-[11px] px-1.5 py-0.5 rounded-md {{ 'bg-white text-brand-700 border border-brand-100' if active_tab=='users' else 'bg-[#F2F4F7] text-[#667085]' }}">{{ user_cnt }}</span>
+        </a>
+
+        <a href="/admin/anychat" class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium whitespace-nowrap transition {{ 'bg-brand-50 text-brand-700 font-semibold' if active_tab=='anychat' else 'text-[#475467] hover:bg-[#F2F4F7] hover:text-[#101828]' }}">
+          <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span>AnyChat.one</span>
+          <span class="ml-auto text-[11px] px-1.5 py-0.5 rounded-md {{ 'bg-white text-brand-700 border border-brand-100' if active_tab=='anychat' else 'bg-[#F2F4F7] text-[#667085]' }}">{{ conv_cnt }}</span>
+        </a>
+
+        <div class="hidden lg:block px-2.5 pt-5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#98A2B3]">Distribusi Android</div>
+
+        <a href="/download" class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium whitespace-nowrap text-[#475467] hover:bg-[#F2F4F7] hover:text-[#101828] transition">
+          <svg class="w-4 h-4 shrink-0 text-brand-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+          <span>Install APK CS</span>
+        </a>
+      </nav>
+
+      <!-- Account Footer -->
+      <div class="hidden lg:flex items-center justify-between gap-2 px-4 py-3.5 border-t border-[#F2F4F7] bg-[#FCFCFD]">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-8 h-8 rounded-full bg-[#101828] text-white flex items-center justify-center text-xs font-semibold shrink-0">{{ admin.full_name[:2]|upper }}</div>
+          <div class="min-w-0">
+            <div class="text-xs font-semibold text-[#101828] truncate">{{ admin.full_name }}</div>
+            <div class="text-[11px] text-[#667085] truncate">{{ admin.email }}</div>
+          </div>
+        </div>
         <form method="post" action="/admin/logout">
-          <button class="px-3 py-1.5 rounded-lg text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700">Logout</button>
+          <button title="Logout" class="p-1.5 rounded-lg text-[#667085] hover:text-[#101828] hover:bg-[#F2F4F7] transition">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
+          </button>
         </form>
       </div>
+    </aside>
+
+    <!-- Main Content Canvas -->
+    <div class="flex-1 lg:pl-64 flex flex-col min-w-0">
+      <header class="bg-white/90 backdrop-blur border-b border-[#E4E7EC] sticky top-0 z-20">
+        <div class="max-w-6xl mx-auto px-5 sm:px-8 py-4 flex items-center justify-between gap-4">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-medium text-brand-700 bg-brand-50 border border-brand-100 px-2 py-0.5 rounded-full">{{ brand.name }}</span>
+              <span class="hidden sm:inline text-xs text-[#98A2B3]">•</span>
+              <span class="hidden sm:inline text-xs text-[#667085]">Zero-PII Recall Active</span>
+            </div>
+          </div>
+          <div class="flex items-center gap-2">
+            <a href="/download" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[#D0D5DD] bg-white hover:bg-[#F9FAFB] text-[#344054] transition">
+              <svg class="w-3.5 h-3.5 text-brand-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+              <span>APK v1.1</span>
+            </a>
+            <form method="post" action="/admin/logout" class="lg:hidden">
+              <button class="px-3 py-1.5 rounded-lg text-xs font-medium border border-[#D0D5DD] bg-white text-[#344054]">Logout</button>
+            </form>
+          </div>
+        </div>
+      </header>
+
+      <main class="max-w-6xl w-full mx-auto px-5 sm:px-8 py-6 space-y-6">
+        <!-- Minimalist KPI Row -->
+        <section class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div class="card rounded-xl p-4">
+            <div class="text-xs font-medium text-[#667085]">FAQ Tersinkronisasi</div>
+            <div class="mt-2 flex items-baseline justify-between">
+              <span class="text-2xl font-bold tracking-tight text-[#101828]">{{ faq_cnt }}</span>
+              <span class="text-[11px] font-medium text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">Offline Ready</span>
+            </div>
+          </div>
+          <div class="card rounded-xl p-4">
+            <div class="text-xs font-medium text-[#667085]">Persona Suara</div>
+            <div class="mt-2 flex items-baseline justify-between">
+              <span class="text-2xl font-bold tracking-tight text-[#101828]">{{ persona_cnt }}</span>
+              <span class="text-[11px] font-medium text-brand-700 bg-brand-50 px-2 py-0.5 rounded-full">OGG Opus</span>
+            </div>
+          </div>
+          <div class="card rounded-xl p-4">
+            <div class="text-xs font-medium text-[#667085]">Agen CS Aktif</div>
+            <div class="mt-2 flex items-baseline justify-between">
+              <span class="text-2xl font-bold tracking-tight text-[#101828]">{{ user_cnt }}</span>
+              <span class="text-[11px] font-medium text-[#475467] bg-[#F2F4F7] px-2 py-0.5 rounded-full">JWT Revocable</span>
+            </div>
+          </div>
+          <div class="card rounded-xl p-4">
+            <div class="text-xs font-medium text-[#667085]">Aktivitas Tercatat</div>
+            <div class="mt-2 flex items-baseline justify-between">
+              <span class="text-2xl font-bold tracking-tight text-[#101828]">{{ event_cnt }}</span>
+              <span class="text-[11px] font-medium text-[#475467] bg-[#F2F4F7] px-2 py-0.5 rounded-full">Zero-PII</span>
+            </div>
+          </div>
+        </section>
+
+        {% block content %}{% endblock %}
+      </main>
     </div>
-    <nav class="max-w-6xl mx-auto px-4 flex gap-1 overflow-x-auto text-xs font-medium">
-      <a href="/admin" class="px-4 py-2.5 border-b-2 {{ 'border-emerald-400 text-emerald-300' if active_tab=='faqs' else 'border-transparent text-slate-400 hover:text-slate-200' }}">Knowledge Base & Recall ({{ faq_cnt }})</a>
-      <a href="/admin/voice" class="px-4 py-2.5 border-b-2 {{ 'border-pink-400 text-pink-300' if active_tab=='voice' else 'border-transparent text-slate-400 hover:text-slate-200' }}">Voice Studio & Dictionary ({{ persona_cnt }})</a>
-      <a href="/admin/users" class="px-4 py-2.5 border-b-2 {{ 'border-cyan-400 text-cyan-300' if active_tab=='users' else 'border-transparent text-slate-400 hover:text-slate-200' }}">Tim CS & Remote Revoke ({{ user_cnt }})</a>
-      <a href="/admin/anychat" class="px-4 py-2.5 border-b-2 {{ 'border-amber-400 text-amber-300' if active_tab=='anychat' else 'border-transparent text-slate-400 hover:text-slate-200' }}">AnyChat.one & Auto-Reply ({{ conv_cnt }})</a>
-    </nav>
-  </header>
-
-  <main class="max-w-6xl mx-auto px-4 py-6 space-y-6">
-    <section class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-      <div class="p-4 rounded-xl bg-slate-900 border border-slate-800">
-        <div class="text-xs text-slate-400">Active FAQs (Synced)</div>
-        <div class="text-2xl font-bold text-emerald-400 mt-1">{{ faq_cnt }}</div>
-      </div>
-      <div class="p-4 rounded-xl bg-slate-900 border border-slate-800">
-        <div class="text-xs text-slate-400">Voice Personas</div>
-        <div class="text-2xl font-bold text-pink-400 mt-1">{{ persona_cnt }}</div>
-      </div>
-      <div class="p-4 rounded-xl bg-slate-900 border border-slate-800">
-        <div class="text-xs text-slate-400">Active CS Agents</div>
-        <div class="text-2xl font-bold text-cyan-400 mt-1">{{ user_cnt }}</div>
-      </div>
-      <div class="p-4 rounded-xl bg-slate-900 border border-slate-800">
-        <div class="text-xs text-slate-400">Zero-PII Events</div>
-        <div class="text-2xl font-bold text-amber-400 mt-1">{{ event_cnt }}</div>
-      </div>
-    </section>
-
-    {% block content %}{% endblock %}
-  </main>
+  </div>
 </body>
 </html>

@@ -62,6 +62,7 @@ class AuthPrefs(context: Context) {
                 "com.facebook.orca",
                 "one.anychat.app",
                 "com.anychat.app",
+                "id.osee.smartcsime",
             ),
         ) ?: emptySet()
     }
