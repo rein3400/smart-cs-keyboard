@@ -1,0 +1,55 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-smartcs}
+      POSTGRES_USER: ${POSTGRES_USER:-smartcs}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_pg_password}
+    volumes:
+      - smartcs_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-smartcs} -d ${POSTGRES_DB:-smartcs}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    expose:
+      - "8000"
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-smartcs}:${POSTGRES_PASSWORD:-change_me_pg_password}@postgres:5432/${POSTGRES_DB:-smartcs}
+      SECRET_KEY: ${SECRET_KEY}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-https://cs-api.osee.co.id}
+      APK_DOWNLOAD_URL: ${APK_DOWNLOAD_URL:-https://github.com/rein3400/smart-cs-keyboard/releases/download/v1.1.0/osee-smart-cs-keyboard-v1.1.0.apk}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-admin@osee.co.id}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD}
+      BOOTSTRAP_BRAND_SLUG: ${BOOTSTRAP_BRAND_SLUG:-osee}
+      BOOTSTRAP_BRAND_NAME: ${BOOTSTRAP_BRAND_NAME:-OSEE (Express English Hub & iBT)}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-local_hash}
+      LLM_PROVIDER: ${LLM_PROVIDER:-deterministic}
+      TTS_PROVIDER: ${TTS_PROVIDER:-edge}
+      AZURE_SPEECH_KEY: ${AZURE_SPEECH_KEY:-}
+      AZURE_SPEECH_REGION: ${AZURE_SPEECH_REGION:-southeastasia}
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      ANYCHAT_WEBHOOK_SECRET: ${ANYCHAT_WEBHOOK_SECRET}
+      ANYCHAT_API_BASE_URL: ${ANYCHAT_API_BASE_URL:-}
+      ANYCHAT_API_KEY: ${ANYCHAT_API_KEY:-}
+      WA_CLOUD_PHONE_NUMBER_ID: ${WA_CLOUD_PHONE_NUMBER_ID:-}
+      WA_CLOUD_ACCESS_TOKEN: ${WA_CLOUD_ACCESS_TOKEN:-}
+    volumes:
+      - smartcs_audio:/app/data/audio_cache
+
+volumes:
+  smartcs_pgdata:
+  smartcs_audio:
