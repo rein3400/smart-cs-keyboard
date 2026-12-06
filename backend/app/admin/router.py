@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import html
 import io
 from pathlib import Path
 from typing import Annotated, Optional
@@ -17,6 +18,13 @@ from app.db import get_session, next_faq_version
 from app.faq.router import _normalize_shortcut, _reindex_utterances
 from app.faq.search import recall_faqs
 from app.integrations.anychat import detect_handover_trigger, split_into_human_bubbles
+from app.llm.provider_config import (
+    fetch_openrouter_models,
+    mask_api_key,
+    resolve_runtime_llm_config,
+    upsert_brand_ai_config,
+)
+from app.llm.suggest import ChatTurn, generate_chat_suggestions
 from app.models import (
     ActiveConversation,
     Brand,
@@ -75,6 +83,8 @@ async def _common_stats(session: AsyncSession, brand_id: str) -> dict:
         await session.execute(select(func.count(UsageEvent.id)).where(UsageEvent.brand_id == brand_id))
     ).scalar_one()
     brand = (await session.execute(select(Brand).where(Brand.id == brand_id))).scalar_one()
+    ai_cfg = await resolve_runtime_llm_config(session, brand_id)
+    badge = "OR" if ai_cfg.provider == "openrouter" else ("LOCAL" if ai_cfg.provider == "deterministic" else ai_cfg.provider[:6].upper())
     return {
         "brand": brand,
         "faq_cnt": faq_cnt,
@@ -82,6 +92,7 @@ async def _common_stats(session: AsyncSession, brand_id: str) -> dict:
         "persona_cnt": persona_cnt,
         "conv_cnt": conv_cnt,
         "event_cnt": event_cnt,
+        "ai_provider_badge": badge,
     }
 
 
@@ -659,3 +670,174 @@ async def admin_anychat_sim_partial(
         f"<div class='text-xs font-bold text-emerald-800'>AUTO-REPLY ({top.shortcut}, {int(top.score*100)}%, {ms} ms)</div>"
         f"{bub_html}</div>"
     )
+
+
+@router.get("/admin/ai", response_class=HTMLResponse)
+async def admin_ai_settings_page(
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    admin_session: Annotated[Optional[str], Cookie()] = None,
+    saved: int = 0,
+    error: str = "",
+):
+    admin = await _get_admin_from_cookie(session, admin_session)
+    if admin is None:
+        return RedirectResponse(url="/admin/login", status_code=status.HTTP_303_SEE_OTHER)
+
+    stats = await _common_stats(session, admin.default_brand_id)
+    ai_cfg = await resolve_runtime_llm_config(session, admin.default_brand_id)
+    error_msg = ""
+    if error == "model_required":
+        error_msg = "Model wajib dipilih sendiri dari daftar OpenRouter (atau ketik slug model) sebelum menyimpan."
+    return templates.TemplateResponse(
+        request,
+        "ai_settings.html",
+        {
+            "active_tab": "ai",
+            "admin": admin,
+            "ai_cfg": ai_cfg,
+            "has_api_key": bool(ai_cfg.api_key),
+            "api_key_masked": mask_api_key(ai_cfg.api_key),
+            "saved": bool(saved),
+            "error_msg": error_msg,
+            **stats,
+        },
+    )
+
+
+@router.post("/admin/ai")
+async def admin_ai_settings_save(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    admin_session: Annotated[Optional[str], Cookie()] = None,
+    provider: str = Form(default="openrouter"),
+    model: str = Form(default=""),
+    api_key: str = Form(default=""),
+    clear_api_key: Optional[str] = Form(default=None),
+    base_url: str = Form(default=""),
+    temperature: str = Form(default="0.35"),
+    default_greeting: str = Form(default="Halo Kak"),
+    system_prompt_rules: str = Form(default=""),
+):
+    admin = await _get_admin_from_cookie(session, admin_session)
+    if admin is None:
+        return RedirectResponse(url="/admin/login", status_code=status.HTTP_303_SEE_OTHER)
+
+    try:
+        await upsert_brand_ai_config(
+            session=session,
+            brand_id=admin.default_brand_id,
+            updated_by=admin.id,
+            provider=provider,
+            model=model,
+            api_key=api_key,
+            clear_api_key=bool(clear_api_key),
+            base_url=base_url,
+            temperature=temperature,
+            default_greeting=default_greeting,
+            system_prompt_rules=system_prompt_rules,
+        )
+    except ValueError:
+        return RedirectResponse(url="/admin/ai?error=model_required", status_code=status.HTTP_303_SEE_OTHER)
+    return RedirectResponse(url="/admin/ai?saved=1", status_code=status.HTTP_303_SEE_OTHER)
+
+
+@router.get("/admin/partials/openrouter-models", response_class=HTMLResponse)
+async def admin_openrouter_models_partial(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    admin_session: Annotated[Optional[str], Cookie()] = None,
+    q: str = "",
+    free_only: int = 0,
+    refresh: int = 0,
+):
+    admin = await _get_admin_from_cookie(session, admin_session)
+    if admin is None:
+        return HTMLResponse("<div class='text-rose-500 text-xs'>Sesi habis, silakan login ulang.</div>", status_code=401)
+
+    ai_cfg = await resolve_runtime_llm_config(session, admin.default_brand_id)
+    models, err = await fetch_openrouter_models(
+        api_key=ai_cfg.api_key if ai_cfg.provider == "openrouter" else "",
+        q=q,
+        free_only=bool(free_only),
+        limit=60,
+        force_refresh=bool(refresh),
+    )
+    if err and not models:
+        return HTMLResponse(
+            f"<div class='p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800'>{html.escape(err)}</div>"
+        )
+    if not models:
+        return HTMLResponse(
+            "<div class='p-3 rounded-xl bg-[#F9FAFB] border border-[#E4E7EC] text-xs text-[#667085]'>Tidak ada model cocok dengan pencarian tersebut.</div>"
+        )
+
+    rows = []
+    for m in models:
+        mid_esc = html.escape(m.id, quote=True)
+        name_esc = html.escape(m.name)
+        ctx_k = f"{m.context_length // 1000}k" if m.context_length >= 1000 else str(m.context_length)
+        price_badge = (
+            "<span class='px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 font-semibold text-[10px]'>FREE</span>"
+            if m.is_free
+            else f"<span class='text-[10px] font-mono text-[#667085]'>{html.escape(m.prompt_price_per_m)}</span>"
+        )
+        selected_cls = "border-[#0D9488] bg-brand-50" if m.id == ai_cfg.model else "border-[#E4E7EC] bg-white hover:bg-[#F9FAFB]"
+        rows.append(
+            f"<button type='button' data-model-id='{mid_esc}' "
+            f"onclick=\"selectOpenRouterModel(this.dataset.modelId)\" "
+            f"class='w-full text-left px-3 py-2 rounded-xl border {selected_cls} transition flex items-center justify-between gap-2'>"
+            f"<div class='min-w-0'>"
+            f"<div class='text-xs font-semibold text-[#101828] truncate'>{name_esc}</div>"
+            f"<div class='text-[11px] font-mono text-[#0F766E] truncate'>{mid_esc}</div>"
+            f"</div>"
+            f"<div class='flex items-center gap-1.5 shrink-0'>"
+            f"<span class='text-[10px] font-mono text-[#667085] bg-[#F2F4F7] px-1.5 py-0.5 rounded'>{ctx_k}</span>"
+            f"{price_badge}"
+            f"</div>"
+            f"</button>"
+        )
+    count_hdr = f"<div class='text-[11px] text-[#667085] mb-1.5'>Menampilkan <strong>{len(models)}</strong> model OpenRouter — klik salah satu untuk memilih:</div>"
+    return HTMLResponse(count_hdr + "<div class='max-h-64 overflow-y-auto space-y-1.5 pr-1'>" + "".join(rows) + "</div>")
+
+
+@router.post("/admin/partials/ai-suggest-test", response_class=HTMLResponse)
+async def admin_ai_suggest_test_partial(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    admin_session: Annotated[Optional[str], Cookie()] = None,
+    customer_message: str = Form(...),
+    cs_draft: str = Form(default=""),
+):
+    admin = await _get_admin_from_cookie(session, admin_session)
+    if admin is None:
+        return HTMLResponse("<div class='text-rose-500 text-xs'>Sesi habis, silakan login ulang.</div>", status_code=401)
+
+    brand = (await session.execute(select(Brand).where(Brand.id == admin.default_brand_id))).scalar_one()
+    result = await generate_chat_suggestions(
+        session=session,
+        brand_id=brand.id,
+        messages=[ChatTurn(role="customer", text=customer_message.strip())],
+        cs_draft=cs_draft.strip() or None,
+        brand_rules=brand.system_prompt_rules,
+        default_greeting=brand.default_greeting,
+        max_suggestions=3,
+    )
+    cards = []
+    for s in result.suggestions:
+        cards.append(
+            f"<div class='p-3 rounded-xl bg-[#F9FAFB] border border-[#E4E7EC]'>"
+            f"<div class='text-[11px] font-semibold text-[#0F766E] mb-1'>{html.escape(s.label)}</div>"
+            f"<p class='text-xs text-[#101828] leading-relaxed'>{html.escape(s.text)}</p>"
+            f"</div>"
+        )
+    err_html = ""
+    if result.llm_error:
+        err_html = (
+            f"<div class='p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-800 mb-2'>"
+            f"{html.escape(result.llm_error)}</div>"
+        )
+    model_str = f" • <code>{html.escape(result.model or '')}</code>" if result.model else ""
+    meta = (
+        f"<div class='text-[11px] text-[#667085] mb-2'>"
+        f"Provider: <strong class='text-[#0F766E]'>{html.escape(result.provider)}</strong>{model_str} • "
+        f"<strong class='font-mono'>{result.latency_ms} ms</strong> • Zero-PII</div>"
+    )
+    return HTMLResponse(meta + err_html + "<div class='space-y-2'>" + "".join(cards) + "</div>")

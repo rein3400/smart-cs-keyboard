@@ -66,6 +66,61 @@ data class HumanizeResponseDto(
     @SerializedName("latency_ms") val latencyMs: Int,
 )
 
+data class ChatTurnDto(
+    val role: String,
+    val text: String,
+)
+
+data class SuggestedReplyDto(
+    val style: String,
+    val label: String,
+    val text: String,
+    @SerializedName("faq_id") val faqId: String? = null,
+)
+
+data class MatchedFaqSummaryDto(
+    @SerializedName("faq_id") val faqId: String,
+    val shortcut: String,
+    val category: String,
+    val title: String,
+    val score: Double,
+)
+
+data class AiSuggestResponseDto(
+    val suggestions: List<SuggestedReplyDto>,
+    @SerializedName("matched_faqs") val matchedFaqs: List<MatchedFaqSummaryDto> = emptyList(),
+    @SerializedName("handover_flag") val handoverFlag: Boolean = false,
+    @SerializedName("handover_reason") val handoverReason: String? = null,
+    val provider: String,
+    val model: String? = null,
+    @SerializedName("latency_ms") val latencyMs: Int,
+)
+
+data class AiConfigDto(
+    val provider: String,
+    val model: String,
+    @SerializedName("has_api_key") val hasApiKey: Boolean,
+    @SerializedName("api_key_masked") val apiKeyMasked: String = "",
+    @SerializedName("base_url") val baseUrl: String = "",
+    val temperature: Double = 0.35,
+    @SerializedName("default_greeting") val defaultGreeting: String = "Halo Kak",
+    @SerializedName("system_prompt_rules") val systemPromptRules: String = "",
+)
+
+data class OpenRouterModelItemDto(
+    val id: String,
+    val name: String,
+    @SerializedName("context_length") val contextLength: Int = 0,
+    @SerializedName("prompt_price_per_m") val promptPricePerM: String = "",
+    @SerializedName("completion_price_per_m") val completionPricePerM: String = "",
+    @SerializedName("is_free") val isFree: Boolean = false,
+)
+
+data class OpenRouterModelsResponseDto(
+    val models: List<OpenRouterModelItemDto> = emptyList(),
+    val error: String? = null,
+)
+
 data class TtsResponseDto(
     @SerializedName("audio_id") val audioId: String,
     @SerializedName("download_url") val downloadUrl: String,

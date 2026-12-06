@@ -41,6 +41,21 @@ class Brand(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
+class BrandAiConfig(Base):
+    __tablename__ = "brand_ai_configs"
+    __table_args__ = (UniqueConstraint("brand_id", name="uq_brand_ai_config_brand"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    brand_id: Mapped[str] = mapped_column(String(36), ForeignKey("brands.id", ondelete="CASCADE"), nullable=False)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False, default="openrouter")
+    model: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    api_key_encrypted: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    base_url: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    temperature: Mapped[str] = mapped_column(String(16), nullable=False, default="0.35")
+    updated_by: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
 class User(Base):
     __tablename__ = "users"
 

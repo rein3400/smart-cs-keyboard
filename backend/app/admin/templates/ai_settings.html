@@ -1,0 +1,222 @@
+{% extends "base.html" %}
+{% block title %}AI Provider (OpenRouter) — {{ brand.name }}{% endblock %}
+
+{% block content %}
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+  <!-- Left: OpenRouter / LLM Configuration Form -->
+  <section class="lg:col-span-7 card rounded-2xl p-6 space-y-5">
+    <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#F2F4F7]">
+      <div>
+        <h1 class="text-base font-bold tracking-tight text-[#101828]">AI Provider &amp; Pilih Model OpenRouter</h1>
+        <p class="text-xs text-[#667085] mt-0.5">Pilih sendiri model OpenRouter langsung dari katalog live, isi API key (terenkripsi di database), lalu simpan.</p>
+      </div>
+      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold {{ 'bg-emerald-50 text-emerald-700 border border-emerald-200' if ai_cfg.provider != 'deterministic' and ai_cfg.api_key and ai_cfg.model else 'bg-[#F2F4F7] text-[#475467] border border-[#E4E7EC]' }}">
+        <span class="w-1.5 h-1.5 rounded-full {{ 'bg-emerald-500' if ai_cfg.provider != 'deterministic' and ai_cfg.api_key and ai_cfg.model else 'bg-[#98A2B3]' }}"></span>
+        {{ ai_cfg.provider|upper }}{% if ai_cfg.provider != 'deterministic' and not ai_cfg.model %} (Model belum dipilih){% elif ai_cfg.provider != 'deterministic' and not ai_cfg.api_key %} (Key belum diisi){% endif %}
+      </span>
+    </div>
+
+    {% if saved %}
+    <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-medium">
+      Pengaturan AI Provider &amp; model <code>{{ ai_cfg.model or 'lokal' }}</code> berhasil disimpan dan langsung aktif untuk seluruh CS.
+    </div>
+    {% endif %}
+
+    {% if error_msg %}
+    <div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium">
+      {{ error_msg }}
+    </div>
+    {% endif %}
+
+    <form method="post" action="/admin/ai" class="space-y-4">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-semibold text-[#344054] mb-1.5">AI Provider</label>
+          <select name="provider" id="ai-provider-select" class="w-full px-3 py-2.5 rounded-xl text-sm input-ui">
+            <option value="openrouter" {{ 'selected' if ai_cfg.provider == 'openrouter' else '' }}>OpenRouter (Pilih Model Sendiri)</option>
+            <option value="gemini" {{ 'selected' if ai_cfg.provider == 'gemini' else '' }}>Google Gemini Direct</option>
+            <option value="groq" {{ 'selected' if ai_cfg.provider == 'groq' else '' }}>Groq Direct</option>
+            <option value="openai" {{ 'selected' if ai_cfg.provider == 'openai' else '' }}>OpenAI Direct</option>
+            <option value="deterministic" {{ 'selected' if ai_cfg.provider == 'deterministic' else '' }}>Deterministic Lokal (Rp 0 / Tanpa API Key)</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-[#344054] mb-1.5">Temperature (0.0 – 1.0)</label>
+          <input name="temperature" type="text" value="{{ '%.2f'|format(ai_cfg.temperature) }}" placeholder="0.35" class="w-full px-3 py-2.5 rounded-xl text-sm font-mono input-ui" />
+        </div>
+      </div>
+
+      <!-- Model Input + Live OpenRouter Catalog Picker -->
+      <div class="space-y-2.5">
+        <div class="flex items-center justify-between">
+          <label class="block text-xs font-semibold text-[#344054]">Model Terpilih (Wajib Pilih Sendiri)</label>
+          <span id="selected-model-badge" class="text-[11px] font-mono {{ 'text-[#0F766E] bg-brand-50 border border-brand-100 px-2 py-0.5 rounded-md' if ai_cfg.model else 'text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md' }}">
+            {{ ai_cfg.model if ai_cfg.model else 'Belum dipilih' }}
+          </span>
+        </div>
+        <input
+          id="ai-model-input"
+          name="model"
+          type="text"
+          value="{{ ai_cfg.model }}"
+          placeholder="Pilih dari daftar model OpenRouter di bawah atau ketik slug model..."
+          oninput="updateSelectedModelBadge(this.value)"
+          class="w-full px-3 py-2.5 rounded-xl text-sm font-mono input-ui"
+        />
+
+        <!-- Live Searchable OpenRouter Model Picker -->
+        <div class="p-3.5 rounded-2xl bg-[#F9FAFB] border border-[#E4E7EC] space-y-2.5">
+          <div class="flex flex-wrap items-center gap-2">
+            <input
+              id="or-model-search"
+              name="q"
+              type="text"
+              placeholder="Cari model OpenRouter (mis. gemini, claude, gpt, llama, deepseek, qwen)..."
+              hx-get="/admin/partials/openrouter-models"
+              hx-trigger="load, keyup changed delay:250ms"
+              hx-target="#openrouter-models-list"
+              hx-include="#or-free-only"
+              class="flex-1 min-w-[200px] px-3 py-2 rounded-xl text-xs input-ui"
+            />
+            <label class="inline-flex items-center gap-1.5 text-xs text-[#344054] cursor-pointer px-2 py-1.5 rounded-lg bg-white border border-[#D0D5DD]">
+              <input
+                id="or-free-only"
+                name="free_only"
+                value="1"
+                type="checkbox"
+                hx-get="/admin/partials/openrouter-models"
+                hx-trigger="change"
+                hx-target="#openrouter-models-list"
+                hx-include="#or-model-search"
+                class="rounded border-[#D0D5DD]"
+              />
+              <span>Gratis (:free)</span>
+            </label>
+            <button
+              type="button"
+              hx-get="/admin/partials/openrouter-models?refresh=1"
+              hx-target="#openrouter-models-list"
+              hx-include="#or-model-search, #or-free-only"
+              class="px-2.5 py-2 rounded-xl text-xs font-medium bg-white border border-[#D0D5DD] hover:bg-[#F2F4F7] text-[#344054]"
+            >↻ Muat Ulang</button>
+          </div>
+          <div id="openrouter-models-list" class="text-xs text-[#667085]">
+            Memuat katalog model live dari OpenRouter...
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="flex items-center justify-between mb-1.5">
+          <label class="block text-xs font-semibold text-[#344054]">API Key OpenRouter / Provider</label>
+          {% if has_api_key %}
+          <span class="text-[11px] font-mono text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">Tersimpan: {{ api_key_masked }}</span>
+          {% else %}
+          <span class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">Belum ada key tersimpan</span>
+          {% endif %}
+        </div>
+        <input
+          name="api_key"
+          type="password"
+          autocomplete="new-password"
+          placeholder="{{ 'Kosongkan untuk mempertahankan key tersimpan, atau paste key baru (sk-or-v1-...)' if has_api_key else 'Paste OpenRouter API Key (sk-or-v1-...)' }}"
+          class="w-full px-3 py-2.5 rounded-xl text-sm font-mono input-ui"
+        />
+        <div class="mt-1.5 flex items-center justify-between text-[11px] text-[#667085]">
+          <span>Key disimpan terenkripsi (Encrypt-then-MAC) dan tidak pernah ditampilkan ulang.</span>
+          {% if has_api_key %}
+          <label class="inline-flex items-center gap-1.5 text-rose-600 cursor-pointer shrink-0 ml-3">
+            <input type="checkbox" name="clear_api_key" value="1" class="rounded border-[#D0D5DD]" />
+            <span>Hapus key</span>
+          </label>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#F2F4F7]">
+        <div>
+          <label class="block text-xs font-semibold text-[#344054] mb-1.5">Sapaan Default CS</label>
+          <input name="default_greeting" type="text" value="{{ brand.default_greeting }}" placeholder="Halo Kak" class="w-full px-3 py-2 rounded-xl text-sm input-ui" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-[#344054] mb-1.5">Custom Endpoint URL (Opsional)</label>
+          <input name="base_url" type="text" value="{{ ai_cfg.base_url }}" placeholder="https://openrouter.ai/api/v1/chat/completions" class="w-full px-3 py-2 rounded-xl text-xs font-mono input-ui" />
+        </div>
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-[#344054] mb-1.5">Aturan Gaya Bahasa &amp; Brand Rules</label>
+        <textarea name="system_prompt_rules" rows="3" class="w-full px-3 py-2.5 rounded-xl text-xs leading-relaxed input-ui">{{ brand.system_prompt_rules }}</textarea>
+      </div>
+
+      <div class="pt-1 flex items-center justify-between gap-3">
+        <span class="text-[11px] text-[#667085]">Guard anti-halusinasi angka &amp; Zero-PII selalu aktif otomatis.</span>
+        <button type="submit" class="px-5 py-2.5 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold shadow-sm transition">
+          Simpan Pengaturan AI
+        </button>
+      </div>
+    </form>
+  </section>
+
+  <!-- Right: Live AI Suggest Tester -->
+  <section class="lg:col-span-5 card rounded-2xl p-6 space-y-4">
+    <div>
+      <h2 class="text-sm font-bold text-[#101828]">Tes Live AI Suggests</h2>
+      <p class="text-xs text-[#667085] mt-0.5">Uji langsung respon 3 opsi balasan dari provider &amp; model yang sudah kamu pilih di kiri.</p>
+    </div>
+
+    <form
+      hx-post="/admin/partials/ai-suggest-test"
+      hx-target="#ai-suggest-test-out"
+      hx-indicator="#ai-test-loading"
+      class="space-y-3"
+    >
+      <div>
+        <label class="block text-xs font-semibold text-[#344054] mb-1">Contoh Chat Customer</label>
+        <textarea
+          name="customer_message"
+          rows="3"
+          required
+          class="w-full px-3 py-2 rounded-xl text-xs input-ui"
+        >Min biaya TOEFL ITP brp ya? Sama jadwal tes terdekat hari apa?</textarea>
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-[#344054] mb-1">Catatan Singkat CS (Opsional)</label>
+        <input
+          name="cs_draft"
+          type="text"
+          placeholder="Mis. slot sabtu penuh arahkan minggu jam 13.00"
+          class="w-full px-3 py-2 rounded-xl text-xs input-ui"
+        />
+      </div>
+      <button type="submit" class="w-full py-2.5 px-4 rounded-xl bg-[#101828] hover:bg-[#1D2939] text-white text-xs font-semibold transition">
+        Uji AI Suggest Sekarang
+      </button>
+      <div id="ai-test-loading" class="htmx-indicator text-xs text-[#0F766E] font-medium">Memanggil AI &amp; memverifikasi fakta FAQ...</div>
+    </form>
+
+    <div id="ai-suggest-test-out" class="pt-2">
+      <div class="p-4 rounded-xl bg-[#F9FAFB] border border-dashed border-[#D0D5DD] text-xs text-[#667085]">
+        Klik <strong>Uji AI Suggest Sekarang</strong> untuk melihat 3 opsi balasan (<code>✦ Utama</code>, <code>⚡ Singkat</code>, <code>👉 Follow-up</code>) beserta provider, model, &amp; latency.
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+  function updateSelectedModelBadge(val) {
+    const el = document.getElementById('selected-model-badge');
+    if (!el) return;
+    const clean = (val || '').trim();
+    el.textContent = clean || 'Belum dipilih';
+  }
+  function selectOpenRouterModel(modelId) {
+    const input = document.getElementById('ai-model-input');
+    const prov = document.getElementById('ai-provider-select');
+    if (input) input.value = modelId;
+    if (prov) prov.value = 'openrouter';
+    updateSelectedModelBadge(modelId);
+  }
+</script>
+{% endblock %}

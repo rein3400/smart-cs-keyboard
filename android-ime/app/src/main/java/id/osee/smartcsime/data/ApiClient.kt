@@ -47,6 +47,7 @@ class ApiClient(
             prefs.refreshToken = dto.refreshToken
             prefs.userName = dto.user.fullName
             prefs.userEmail = dto.user.email
+            prefs.userRole = dto.user.role
             return dto
         }
     }
@@ -112,6 +113,66 @@ class ApiClient(
         val body = gson.toJson(mapOf("draft_text" to draftText, "tone" to tone)).toRequestBody(jsonMedia)
         val txt = executeAuthed(Request.Builder().url("${prefs.baseUrl}/api/v1/draft/humanize").post(body))
         return gson.fromJson(txt, HumanizeResponseDto::class.java)
+    }
+
+    fun suggestReplies(
+        messages: List<ChatTurnDto>,
+        csDraft: String? = null,
+        source: String = "accessibility",
+        maxSuggestions: Int = 3,
+    ): AiSuggestResponseDto {
+        val payload = mutableMapOf<String, Any>(
+            "messages" to messages,
+            "source" to source,
+            "max_suggestions" to maxSuggestions,
+        )
+        if (!csDraft.isNullOrBlank()) {
+            payload["cs_draft"] = csDraft.trim()
+        }
+        val body = gson.toJson(payload).toRequestBody(jsonMedia)
+        val txt = executeAuthed(Request.Builder().url("${prefs.baseUrl}/api/v1/ai/suggest").post(body))
+        return gson.fromJson(txt, AiSuggestResponseDto::class.java)
+    }
+
+    fun getAiConfig(): AiConfigDto {
+        val txt = executeAuthed(Request.Builder().url("${prefs.baseUrl}/api/v1/admin/ai-config").get())
+        return gson.fromJson(txt, AiConfigDto::class.java)
+    }
+
+    fun updateAiConfig(
+        provider: String,
+        model: String,
+        apiKey: String? = null,
+        clearApiKey: Boolean = false,
+    ): AiConfigDto {
+        val payload = mutableMapOf<String, Any>(
+            "provider" to provider,
+            "model" to model,
+            "clear_api_key" to clearApiKey,
+        )
+        if (!apiKey.isNullOrBlank()) {
+            payload["api_key"] = apiKey.trim()
+        }
+        val body = gson.toJson(payload).toRequestBody(jsonMedia)
+        val txt = executeAuthed(Request.Builder().url("${prefs.baseUrl}/api/v1/admin/ai-config").put(body))
+        return gson.fromJson(txt, AiConfigDto::class.java)
+    }
+
+    fun listOpenRouterModels(
+        q: String = "",
+        freeOnly: Boolean = false,
+        limit: Int = 80,
+        refresh: Boolean = false,
+    ): OpenRouterModelsResponseDto {
+        val url = AiConfigPolicy.buildOpenRouterModelsUrl(
+            baseUrl = prefs.baseUrl,
+            q = q,
+            freeOnly = freeOnly,
+            limit = limit,
+            refresh = refresh,
+        )
+        val txt = executeAuthed(Request.Builder().url(url).get())
+        return gson.fromJson(txt, OpenRouterModelsResponseDto::class.java)
     }
 
     fun synthesizeTts(text: String, personaId: String?, faqId: String? = null): TtsResponseDto {

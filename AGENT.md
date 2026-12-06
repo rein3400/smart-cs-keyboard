@@ -1,7 +1,7 @@
 # AGENT.md — Engineering Handoff & Collaboration Guide
 
 > **Repository:** `rein3400/smart-cs-keyboard` (Public)
-> **Project:** OSEE Smart CS AI Keyboard — Android IME (`v1.1.0`) + FastAPI/pgvector Backend + Indonesian Voice Note Persona Engine + AnyChat.one Bridge
+> **Project:** OSEE Smart CS AI Keyboard — Android IME (`v1.2.0`) + Auto-Read Chat AI Suggests + FastAPI/pgvector Backend + Indonesian Voice Note Persona Engine + AnyChat.one Bridge
 > **Last Updated:** 2026-12-06
 > **Primary Pilot Brand:** OSEE (TOEFL ITP Official, TOEFL iBT `ibt.osee.co.id`, TOEIC, Kursus Persiapan)
 > **Load-Bearing Metric:** Median CS answer time per participant inquiry **< 15 seconds** (manual baseline: 60–90s), with **> 98%** factual accuracy synced from a single FAQ source.
@@ -10,19 +10,19 @@
 
 ## 1. Current Progress Snapshot (Honest Status)
 
-### Completed & Verified Locally (`v1.1.0` — Ready for Live Deploy & CS Rollout)
+### Completed & Verified Locally (`v1.2.0` — Ready for Live Deploy & CS Rollout)
 
 | Layer | Status | Key Modules | Verified Evidence |
 | --- | --- | --- | --- |
 | **Backend Core, Auth & Prod Hardening** | **Done** | `backend/app/main.py`, `config.py`, `auth/security.py`, `auth/rate_limit.py`, `entrypoint.sh`, `alembic/versions/001_init_postgres_pgvector.py` | Argon2id + JWT access/refresh + instant `token_version` remote revoke (`401 TOKEN_REVOKED`), brute-force login rate limiter (`429 RATE_LIMITED`), fail-fast production `SECRET_KEY` guard, hourly background 24h TTL audio purge, Postgres 17 `pgvector` + `pg_trgm` auto-migration entrypoint. |
 | **OSEE Knowledge Base & Delta Sync** | **Done** | `backend/app/faq/seed_osee.py`, `faq/router.py` | 30 realistic OSEE FAQs seeded with colloquial Indonesian utterances; monotonic version delta sync (`GET /api/v1/sync/bootstrap?since_version=`) + soft-delete tombstones + inline Admin Edit + CSV bulk import & template download. |
 | **Hybrid Semantic Recall (Zero-PII)** | **Done** | `backend/app/faq/slang.py`, `faq/embeddings.py`, `faq/search.py`, `evals/run_recall_eval.py` | **100-query Indonesian WA slang eval:** Recall@1 = **98.0%**, Recall@3 = **100.0%**, p50 = **29 ms**, p95 = **44 ms**. Zero raw customer query stored in any DB table (tested). |
-| **AI Tone Humanizer** | **Done** | `backend/app/llm/humanizer.py`, `llm/router.py` | 4 Indonesian WA presets (`ramah_hangat`, `santai_wa`, `formal`, `singkat`), pluggable Gemini/Groq/OpenAI/deterministic router, strips robotic openers, strictly verifies all numeric/date facts survive. |
+| **AI Chat Suggests, OpenRouter UI & Tone Humanizer** | **Done** | `backend/app/llm/suggest.py`, `llm/provider_config.py`, `llm/humanizer.py`, `llm/router.py`, `alembic/versions/002_brand_ai_config.py` | `POST /api/v1/ai/suggest` reads 1–6 recent customer/CS turns (+ optional CS shorthand draft) in-memory (Zero-PII), grounds answers in Top 3 hybrid-recalled FAQs, and returns 3 distinct ready-to-send Indonesian WA replies (`✦ Utama`, `⚡ Singkat`, `👉 Follow-up`) with strict anti-hallucination numeric guard, handover flagging, and 4-tone humanizer. Supports **OpenRouter** with **explicit user model selection via live searchable catalog** (`GET /api/v1/admin/openrouter/models`, `:free` filter, zero hardcoded default model, `400 MODEL_REQUIRED` when empty) + Gemini/Groq/OpenAI/deterministic, configurable directly from Web Admin UI (`/admin/ai`) & Admin Android UI (`GET/PUT /api/v1/admin/ai-config`) with Encrypt-then-MAC (`enc1:`) API key storage at rest. **29/29 backend pytest passed.** |
 | **Voice Note Engine (TTS + STT→TTS)** | **Done** | `backend/app/voice/normalizer_id.py`, `tts.py`, `stt.py`, `transcoder.py`, `router.py` | Deterministic Indonesian TTS normalizer (`Rp 350rb`, `tgl 12/12`, `09.30 WIB`, `50%`, `s/d`, phone digits, brand dictionary `OSEE→Osi`, `TOEFL iBT→Tufel ai bi ti`). Pluggable **Azure Speech F0** / **ElevenLabs Flash v2.5** / **Edge-TTS** + **Groq Whisper Large v3 Turbo** STT + filler cleaner + FFmpeg `libopus` OGG (`48kHz` mono `24k` voip, verified `OggS` + `OpusHead`) + SHA-256 clip cache + hourly 24h TTL auto-purge. |
 | **AnyChat.one & WA Cloud Bridge (Track 1 + Track 2)** | **Done** | `backend/app/integrations/anychat.py`, `integrations/router.py` | Webhook secret guard (`X-AnyChat-Secret`), `active_conversations` cache (masked phone) for Android IME 1-tap recipient picker, Mode A direct `voice:true` OGG Opus dispatcher (Meta WA Cloud API v21.0 + AnyChat API + dry-run), and Track 2 `/api/v1/webhooks/anychat/auto-reply` (1–3 humanized bubbles + 2–5s delays + optional VN + strict handover on complaints/negotiation/low confidence). |
-| **Executive Web Admin UI & `/download`** | **Done** | `backend/app/admin/router.py`, `backend/app/admin/templates/*.html` | Redesigned Stripe/Linear-grade light executive UI (`Plus Jakarta Sans` + `JetBrains Mono`, persistent left sidebar, `#0F766E` OSEE Deep Teal accent, inline FAQ Edit + utterances reindex, CSV upload UI, Live Recall Simulator, Live Voice Studio, Remote Revoke, AnyChat Simulator, and public mobile APK install guide at `/download`). Visually verified via headless Chrome screenshots (`15/15` pytest pass). |
-| **Android IME App (`id.osee.smartcsime` v1.1.0)** | **Done** | `android-ime/app/src/main/java/id/osee/smartcsime/` | Redesigned Material You Charcoal keyboard with 3D tactile keycaps, Gboard staggered Row-2 QWERTY, hold-to-repeat backspace, double-tap Caps Lock + `AutoCapHelper`, warm CS Emoji picker (`🙏 😊 ✅ 👍`), multi-bubble `BubbleSplitter` (`[Pecah]` queue), live recording timer, custom vector adaptive app icon (`ic_launcher.xml`), executive light `OnboardingActivity` with 4-step live checklist, `/healthz` connection test, and built-in keyboard sandbox. **10/10 JUnit passed**; compiled & v2-signed `v1.1.0` APK (`6.67 MB`) published on GitHub Releases. |
-| **Deploy & CI Pipelines** | **Done** | `backend/Dockerfile`, `deploy/docker-compose.yml`, `.github/workflows/*.yml` | Fixed setuptools package discovery (`include = ["app*"]`), Docker entrypoint running `alembic upgrade head` + proxy-aware Uvicorn, GitHub Actions CI for both Backend (real Postgres 17 `pgvector` + Alembic + pytest + 100-query eval) and Android (JUnit + APK build artifact). |
+| **Executive Web Admin UI & `/download`** | **Done** | `backend/app/admin/router.py`, `backend/app/admin/templates/*.html` | Redesigned Stripe/Linear-grade light executive UI (`Plus Jakarta Sans` + `JetBrains Mono`, persistent left sidebar, `#0F766E` OSEE Deep Teal accent, inline FAQ Edit + utterances reindex, CSV upload UI, Live Recall Simulator, **AI Provider / OpenRouter Settings (`/admin/ai`) with live searchable OpenRouter catalog picker (`:free` filter, mandatory model selection) + Live AI Suggest Tester**, Live Voice Studio, Remote Revoke, AnyChat Simulator, and public mobile APK install guide at `/download`). |
+| **Android IME App (`id.osee.smartcsime` v1.2.0)** | **Done** | `android-ime/app/src/main/java/id/osee/smartcsime/` (`ime/`, `reader/`, `ui/`, `data/`, `audio/`) | Auto-Read Customer Chat via strictly whitelisted `ChatScreenReaderService` (`AccessibilityService`) + `ChatNotificationListenerService` fallback + RAM-only `ChatContextStore` + `ChatBubbleExtractor` (left/right speaker detection, UI chrome & OTP/PIN filtering) + `SmartSuggestMatcher` (zero-slash live typing & offline fallback). Material You Charcoal keyboard with `✦ Suggest` 3-card strip (`[Sisip]` / `[Pecah]` / `[VN]` + live `[↻]` refresh), 5-step `OnboardingActivity` readiness checklist with Auto-Baca setup, live simulated customer chat sandbox, and **Admin Card 5 Live OpenRouter Model Picker dialog** (`ApiClient.listOpenRouterModels`, `AiConfigPolicy`, searchable catalog + `:free` filter, zero hardcoded default model, blocks Save when online provider has blank model). **19/19 JUnit passed**; compiled `v1.2.0` debug APK (`6.46 MB`). |
+| **Deploy & CI Pipelines** | **Done** | `docker-compose.yml`, `backend/Dockerfile`, `deploy/docker-compose.yml`, `.github/workflows/*.yml` | Root `docker-compose.yml` (`expose: 8000` for Coolify/Traefik reverse proxy), fixed setuptools package discovery (`include = ["app*"]`), Docker entrypoint running `alembic upgrade head` (`001_init` + `002_brand_ai_config`) + proxy-aware Uvicorn, GitHub Actions CI for both Backend (real Postgres 17 `pgvector` + Alembic + pytest + 100-query eval) and Android (JUnit + APK build artifact). |
 
 ### Not Yet Done (Live Acceptance & Production Rollout)
 
@@ -44,35 +44,37 @@ smart-cs-keyboard/
 ├── .github/workflows/
 │   ├── backend-ci.yml               # Postgres 17 pgvector + Alembic + pytest + 100-query eval
 │   └── android-ci.yml               # JDK 17 + JUnit + Debug APK artifact upload
+├── docker-compose.yml               # Root Postgres 17 (pgvector) + FastAPI compose for Coolify/reverse proxy
 ├── deploy/
-│   └── docker-compose.yml           # Postgres 17 (pgvector/pgvector:pg17) + FastAPI container
+│   └── docker-compose.yml           # Same stack under deploy/
 ├── backend/
 │   ├── Dockerfile                   # Python 3.12-slim + ffmpeg (libopus) + non-root appuser
-│   ├── alembic/versions/            # Postgres 17 pgvector + pg_trgm migrations
+│   ├── alembic/versions/            # 001_init (pgvector + pg_trgm) + 002_brand_ai_config
 │   ├── app/
 │   │   ├── main.py                  # FastAPI entrypoint, lifespan init + TTL audio purge
 │   │   ├── config.py                # Pydantic Settings + DEFAULT_ALLOWED_PACKAGES
 │   │   ├── db.py                    # Async SQLAlchemy engine + idempotent OSEE bootstrap
-│   │   ├── models.py                # ORM schema (Brand, User, Faq, FaqUtterance, VoicePersona, etc.)
+│   │   ├── models.py                # ORM schema (Brand, BrandAiConfig, User, Faq, FaqUtterance, VoicePersona, etc.)
 │   │   ├── auth/                    # Argon2id + JWT + token_version remote revoke
 │   │   ├── faq/                     # OSEE seed, WA slang normalizer, embeddings, hybrid RRF recall, delta sync
-│   │   ├── llm/                     # 4-tone Indonesian WA humanizer + STT filler cleaner
+│   │   ├── llm/                     # AI Suggests, live OpenRouter catalog & encrypted config, 4-tone humanizer
 │   │   ├── voice/                   # ID TTS normalizer, Azure/ElevenLabs/Edge TTS, Groq STT, FFmpeg OGG Opus
 │   │   ├── integrations/            # AnyChat.one webhooks, Active Conversations, Mode A VN, Track 2 auto-reply
-│   │   └── admin/                   # Server-rendered HTMX + Jinja2 + Tailwind dashboard
+│   │   └── admin/                   # Server-rendered HTMX + Jinja2 + Tailwind dashboard (incl. /admin/ai)
 │   ├── evals/
 │   │   ├── benchmark_queries_id.json # 100 Indonesian WA slang test queries
 │   │   └── run_recall_eval.py       # Automated CI gate (Recall@3 >= 90%, p95 < 250ms)
-│   └── tests/                       # 12 pytest suites (auth, sync, recall, zero-PII, humanizer, voice, anychat, admin)
+│   └── tests/                       # 29 pytest cases (auth, sync, recall, zero-PII, ai_suggest, ai_provider_config, humanizer, voice, anychat, admin)
 └── android-ime/
     ├── gradlew / gradlew.bat        # Gradle 8.11.1 wrapper
     └── app/src/
         ├── main/java/id/osee/smartcsime/
         │   ├── ime/                 # SmartCsImeService, SensitiveFieldGuard, SlashMatcher, ClipboardTriggerGate
-        │   ├── ui/                  # OnboardingActivity (Login, Sync, IME Settings, RECORD_AUDIO)
-        │   ├── data/                # Models, AuthPrefs, LocalFaqStore (SQLite), ApiClient (OkHttp)
+        │   ├── reader/              # ChatScreenReaderService, ChatNotificationListenerService, ChatBubbleExtractor, ChatContextStore, SmartSuggestMatcher
+        │   ├── ui/                  # OnboardingActivity (Login, Sync, IME, Auto-Baca, Sandbox, Admin Live OpenRouter Model Picker)
+        │   ├── data/                # Models, AiConfigPolicy, AuthPrefs, LocalFaqStore (SQLite), ApiClient (OkHttp)
         │   └── audio/               # VoiceAudioManager (M4A recorder, MediaPlayer preview, FileProvider share)
-        └── test/java/id/osee/smartcsime/ime/  # 7 JUnit tests covering security & offline matching
+        └── test/java/id/osee/smartcsime/  # 19 JUnit tests (security, offline matcher, chat reader, AI model picker policy)
 ```
 
 ---
@@ -94,9 +96,13 @@ Any PR or agent edit MUST preserve these invariants and their automated tests:
    - Every authenticated request and token refresh validates `users.is_active == True` and `jwt.tv == users.token_version`. On `401 TOKEN_REVOKED`, Android `ApiClient` wipes tokens AND `LocalFaqStore.wipeAll()`.
 6. **WhatsApp-Native Audio Contract (`transcoder.py`):**
    - All generated voice notes MUST be transcoded via FFmpeg `libopus` (`48kHz`, mono, `24k`, `-application voip`) into `.ogg` containing valid `OggS` and `OpusHead` headers, with 24-hour TTL purge (`purge_expired_audio_clips`).
-7. **Strict Scope Discipline (No Unapproved Scope Creep):**
-   - Do NOT add P1/Phase 2 features (Direct RVC/ElevenLabs STS, `AccessibilityService` screen scraping, Payment Card generator, Multi-Brand UI switcher) into the v1 core path until the OSEE pilot passes adoption > 70% and median answer time < 20s.
-8. **Public Repo Hygiene:**
+7. **Scoped Auto-Read Chat Guard (`ChatContextGuard.kt` & `chat_reader_accessibility_config.xml`):**
+   - Authorized by owner on 2026-12-06 so CS agents can reply with zero copy-paste / minimal typing.
+   - `ChatScreenReaderService` MUST stay hard-scoped via OS `android:packageNames` AND runtime `allowed_packages` check (chat apps only — zero access to banking/browsers/settings), skip `isPassword`/`isEditable` nodes and OTP/PIN/card messages, keep chat history strictly in RAM (`ChatContextStore`, wiped on `TOKEN_REVOKED`), and never persist customer chat turns to DB (`POST /api/v1/ai/suggest` Zero-PII verified).
+   - Keep other P1/Phase 2 items (Direct RVC/ElevenLabs STS, Payment Card generator, Multi-Brand UI switcher) gated until pilot passes adoption > 70%.
+8. **Explicit Model Selection (No Silent Hardcoded OpenRouter Default):**
+   - Admins MUST explicitly pick a model via the live searchable OpenRouter catalog (`GET /api/v1/admin/openrouter/models`, Web Admin `/admin/ai`, or Android Card 5 Model Picker) or type a slug before saving any non-`deterministic` provider (`HTTP 400 MODEL_REQUIRED` on backend; Save button blocked in Android `AiConfigPolicy.canSave`). Never silently default to a hardcoded OpenRouter model slug.
+9. **Public Repo Hygiene:**
    - NEVER commit `.env`, API keys, `.keystore`/`.jks`, `android-ime/local.properties`, `.db`/`.sqlite3`, `.apk`, `.venv/`, or private infrastructure IPs.
 
 ---

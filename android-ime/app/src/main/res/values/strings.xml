@@ -3,4 +3,7 @@
     <string name="app_name">OSEE Smart CS Keyboard</string>
     <string name="ime_name">OSEE Smart CS AI Keyboard</string>
     <string name="ime_subtype_id">Bahasa Indonesia (OSEE CS)</string>
+    <string name="accessibility_service_label">OSEE Smart CS — Auto-Baca Chat</string>
+    <string name="accessibility_service_description">Membaca balon chat terakhir HANYA di aplikasi chat terdaftar (WhatsApp, AnyChat, IG, Telegram) untuk menampilkan saran balasan AI di keyboard tanpa copy-paste. Tidak aktif di aplikasi bank/password dan tidak menyimpan chat ke database.</string>
+    <string name="notification_service_label">OSEE Smart CS — Notifikasi Chat</string>
 </resources>

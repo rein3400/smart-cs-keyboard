@@ -32,10 +32,17 @@ import id.osee.smartcsime.audio.VoiceAudioManager
 import id.osee.smartcsime.data.ActiveConversationDto
 import id.osee.smartcsime.data.ApiClient
 import id.osee.smartcsime.data.AuthPrefs
+import id.osee.smartcsime.data.ChatTurnDto
 import id.osee.smartcsime.data.LocalFaq
 import id.osee.smartcsime.data.LocalFaqStore
+import id.osee.smartcsime.data.SuggestedReplyDto
 import id.osee.smartcsime.data.TokenRevokedException
 import id.osee.smartcsime.data.TtsResponseDto
+import id.osee.smartcsime.reader.ChatContextSnapshot
+import id.osee.smartcsime.reader.ChatContextStore
+import id.osee.smartcsime.reader.ChatMessageItem
+import id.osee.smartcsime.reader.ChatScreenReaderService
+import id.osee.smartcsime.reader.SmartSuggestMatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -73,6 +80,8 @@ class SmartCsImeService : InputMethodService() {
         const val ACCENT_TEAL_TEXT = "#5EEAD4"
         const val TEXT_PRIMARY = "#F1F5F9"
         const val TEXT_SECONDARY = "#94A3B8"
+        const val WARN_AMBER_BG = "#33260E"
+        const val WARN_AMBER_TEXT = "#FCD34D"
         const val DANGER_RED = "#DC2626"
     }
 
@@ -99,9 +108,13 @@ class SmartCsImeService : InputMethodService() {
     private var activeSlashLen: Int = 0
     private val pendingBubbles = ArrayDeque<String>()
 
-    // Jobs for hold-to-repeat backspace & live recording timer
+    // Jobs for hold-to-repeat backspace, live recording timer, and AI suggest requests
     private var backspaceJob: Job? = null
     private var recTimerJob: Job? = null
+    private var suggestJob: Job? = null
+    private var lastSuggestedSignature: String? = null
+    private var suggestBannerActive: Boolean = false
+    private var replaceDraftOnInsert: Boolean = false
 
     // Voice drawer state
     private var lastTtsMeta: TtsResponseDto? = null
@@ -131,6 +144,7 @@ class SmartCsImeService : InputMethodService() {
         faqStore = LocalFaqStore(this)
         api = ApiClient(prefs) {
             faqStore.wipeAll()
+            ChatContextStore.clearAll()
             cachedFaqs = emptyList()
             scope.launch {
                 Toast.makeText(this@SmartCsImeService, "Sesi CS dicabut admin. Silakan login ulang.", Toast.LENGTH_LONG).show()
@@ -140,11 +154,25 @@ class SmartCsImeService : InputMethodService() {
         clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboardManager.addPrimaryClipChangedListener(clipListener)
         cachedFaqs = faqStore.getAllActive()
+        ChatContextStore.onContextChanged = { snap ->
+            scope.launch {
+                if (!isInputViewShown || sensitiveLocked) return@launch
+                val activePkg = currentEditor?.packageName
+                if (activePkg != null && snap.packageName == activePkg) {
+                    val curDraft = readCurrentInputText()
+                    if (curDraft.length <= 2 && pendingBubbles.isEmpty()) {
+                        fetchAiSuggestionsForSnapshot(snap, csDraft = null, force = false)
+                    }
+                }
+            }
+        }
     }
 
     override fun onDestroy() {
+        ChatContextStore.onContextChanged = null
         backspaceJob?.cancel()
         recTimerJob?.cancel()
+        suggestJob?.cancel()
         clipboardManager.removePrimaryClipChangedListener(clipListener)
         audioManager.release()
         scope.cancel()
@@ -254,6 +282,8 @@ class SmartCsImeService : InputMethodService() {
         previewOverlay.visibility = View.GONE
 
         if (sensitiveLocked) {
+            suggestJob?.cancel()
+            suggestBannerActive = false
             toolbarRow.visibility = View.GONE
             candidateStrip.visibility = View.GONE
             safeBanner.visibility = View.VISIBLE
@@ -271,7 +301,7 @@ class SmartCsImeService : InputMethodService() {
             renderPendingBubbleBanner()
         }
         backgroundDeltaSync()
-        maybeTriggerClipboardRecall(manual = false)
+        triggerSmartChatSuggest(manual = false)
     }
 
     private fun rebuildToolbar() {
@@ -286,10 +316,10 @@ class SmartCsImeService : InputMethodService() {
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        // Subtle unified pill buttons — only the active drawer glows soft teal
-        strip.addView(makeToolbarPill("✦ Recall", active = false) {
+        // Subtle unified pill buttons — only the active drawer or active AI Suggest glows soft teal
+        strip.addView(makeToolbarPill("✦ Suggest", active = suggestBannerActive) {
             tapHaptic(it)
-            maybeTriggerClipboardRecall(manual = true)
+            triggerSmartChatSuggest(manual = true)
         })
         strip.addView(makePersonaToolbarPill(active = drawerMode == DrawerMode.VOICE) {
             tapHaptic(it)
@@ -431,13 +461,249 @@ class SmartCsImeService : InputMethodService() {
         }
     }
 
-    // === Zona 2: Smart Recall, Offline Slash & Queued Multi-Bubble Strip ===
-    private fun maybeTriggerClipboardRecall(manual: Boolean) {
+    // === Zona 2: Auto-Read Chat AI Suggests, Clipboard Fallback, Offline Slash & Multi-Bubble ===
+    private fun triggerSmartChatSuggest(manual: Boolean) {
         if (sensitiveLocked) return
-        if (!prefs.isLoggedIn()) {
-            if (manual) showStatusStrip("Login dulu di aplikasi OSEE Smart CS Keyboard.")
+        val allowed = prefs.getAllowedPackages()
+        if (!SensitiveFieldGuard.isAiAndClipboardAllowed(currentEditor, allowed)) {
+            if (manual) showStatusStrip("AI Suggest hanya aktif di WhatsApp, AnyChat, IG, Telegram, Messenger.")
             return
         }
+
+        val activePkg = currentEditor?.packageName
+        val curDraft = readCurrentInputText()
+        // Trigger a fresh on-demand Accessibility read of the active chat screen if enabled
+        ChatScreenReaderService.triggerLiveScan(activePkg)
+        val liveSnap = ChatContextStore.getFreshContext(activePkg)
+
+        if (liveSnap != null) {
+            val draftHint = if (manual && curDraft.length in 2..200) curDraft else null
+            fetchAiSuggestionsForSnapshot(liveSnap, csDraft = draftHint, force = manual)
+            return
+        }
+
+        if (manual && curDraft.length in 2..200) {
+            val draftSnap = ChatContextSnapshot(
+                packageName = activePkg ?: "id.osee.smartcsime",
+                source = "draft",
+                senderName = null,
+                messages = listOf(ChatMessageItem("customer", curDraft)),
+                timestampMs = System.currentTimeMillis(),
+            )
+            fetchAiSuggestionsForSnapshot(draftSnap, csDraft = curDraft, force = true)
+            return
+        }
+
+        maybeTriggerClipboardRecall(manual = manual)
+    }
+
+    private fun fetchAiSuggestionsForSnapshot(
+        snap: ChatContextSnapshot,
+        csDraft: String?,
+        force: Boolean,
+    ) {
+        if (sensitiveLocked) return
+        val sig = "${snap.signature()}|draft=${csDraft.orEmpty()}"
+        if (!force && sig == lastSuggestedSignature && candidateStrip.visibility == View.VISIBLE) {
+            return
+        }
+        lastSuggestedSignature = sig
+        replaceDraftOnInsert = !csDraft.isNullOrBlank()
+
+        val previewMsg = (csDraft?.takeIf { it.isNotBlank() } ?: snap.latestCustomerMessage().orEmpty())
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        val shortPreview = if (previewMsg.length > 52) previewMsg.take(51) + "…" else previewMsg
+        val sourceTag = when (snap.source) {
+            "accessibility" -> "Auto-Baca"
+            "notification" -> "Notif"
+            "sandbox" -> "Simulasi"
+            "draft" -> "Draf CS"
+            else -> "Clipboard"
+        }
+
+        if (!prefs.isLoggedIn()) {
+            val offline = SmartSuggestMatcher.buildOfflineSuggestions(cachedFaqs, previewMsg)
+            renderAiSuggestionCards(
+                contextSnippet = shortPreview,
+                sourceTag = "$sourceTag • Offline",
+                handoverFlag = false,
+                suggestions = offline.map { SuggestedReplyDto(it.style, it.label, it.text, it.faqId) },
+            )
+            return
+        }
+
+        showStatusStrip("✦ AI membaca chat ($sourceTag): \"$shortPreview\"...")
+        suggestJob?.cancel()
+        suggestJob = scope.launch {
+            val turns = snap.messages.takeLast(6).map { ChatTurnDto(it.role, it.text) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    api.suggestReplies(
+                        messages = turns,
+                        csDraft = csDraft,
+                        source = if (snap.source == "sandbox") "manual" else snap.source,
+                        maxSuggestions = 3,
+                    )
+                }
+            }
+            result.onSuccess { resp ->
+                if (resp.suggestions.isEmpty()) {
+                    showStatusStrip("Belum ada saran AI cocok.")
+                } else {
+                    val providerTag = if (resp.provider == "deterministic") sourceTag else "$sourceTag • AI"
+                    renderAiSuggestionCards(
+                        contextSnippet = shortPreview,
+                        sourceTag = providerTag,
+                        handoverFlag = resp.handoverFlag,
+                        suggestions = resp.suggestions,
+                    )
+                }
+            }.onFailure { err ->
+                if (err is TokenRevokedException) {
+                    showStatusStrip("Akses dicabut admin. Login ulang di aplikasi OSEE.")
+                } else {
+                    val offline = SmartSuggestMatcher.buildOfflineSuggestions(cachedFaqs, previewMsg)
+                    renderAiSuggestionCards(
+                        contextSnippet = shortPreview,
+                        sourceTag = "$sourceTag • Offline",
+                        handoverFlag = false,
+                        suggestions = offline.map { SuggestedReplyDto(it.style, it.label, it.text, it.faqId) },
+                    )
+                }
+            }
+        }
+    }
+
+    private fun renderAiSuggestionCards(
+        contextSnippet: String,
+        sourceTag: String,
+        handoverFlag: Boolean,
+        suggestions: List<SuggestedReplyDto>,
+    ) {
+        candidateStrip.removeAllViews()
+        candidateStrip.visibility = View.VISIBLE
+        suggestBannerActive = true
+        rebuildToolbar()
+
+        // Compact 1-line live context bar so CS sees what AI read + 1-tap refresh
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(2), dp(2), dp(5))
+        }
+        val headerLabel = buildString {
+            append("💬 ")
+            if (handoverFlag) append("⚠️ Eskalasi • ")
+            append(sourceTag)
+            if (contextSnippet.isNotBlank()) append(": \"$contextSnippet\"")
+        }
+        header.addView(TextView(this).apply {
+            text = headerLabel
+            setTextColor(Color.parseColor(if (handoverFlag) Palette.WARN_AMBER_TEXT else Palette.TEXT_SECONDARY))
+            textSize = 11f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        header.addView(makeCompactButton("↻", Palette.BG_KEY_MOD, Color.parseColor(Palette.ACCENT_TEAL_TEXT)) {
+            triggerSmartChatSuggest(manual = true)
+        })
+        header.addView(makeCompactButton("✕", Palette.BG_KEY_MOD, Color.parseColor(Palette.TEXT_SECONDARY)) {
+            candidateStrip.visibility = View.GONE
+            suggestBannerActive = false
+            rebuildToolbar()
+        })
+        candidateStrip.addView(header)
+
+        suggestions.forEachIndexed { idx, item ->
+            val resolvedAnswer = SlashMatcher.resolveVariables(
+                item.text,
+                prefs.userName,
+                Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+            )
+            val cardBg = if (idx == 0) {
+                borderedPill(
+                    if (handoverFlag) Palette.WARN_AMBER_BG else Palette.ACCENT_TEAL_SOFT,
+                    if (handoverFlag) Palette.WARN_AMBER_TEXT else Palette.ACCENT_TEAL,
+                    10f,
+                )
+            } else {
+                borderedPill(Palette.BG_SURFACE, Palette.BORDER_HAIRLINE, 10f)
+            }
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = cardBg
+                setPadding(dp(10), dp(7), dp(6), dp(7))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { bottomMargin = dp(4) }
+            }
+            val textCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            textCol.addView(TextView(this).apply {
+                text = item.label
+                setTextColor(Color.parseColor(if (handoverFlag && idx == 0) Palette.WARN_AMBER_TEXT else Palette.ACCENT_TEAL_TEXT))
+                textSize = 10.5f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                maxLines = 1
+            })
+            textCol.addView(TextView(this).apply {
+                text = resolvedAnswer
+                setTextColor(Color.parseColor(Palette.TEXT_PRIMARY))
+                textSize = 12f
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            textCol.setOnLongClickListener {
+                previewText.text = resolvedAnswer
+                previewOverlay.visibility = View.VISIBLE
+                true
+            }
+            textCol.setOnClickListener { insertSuggestedReply(resolvedAnswer) }
+
+            card.addView(textCol)
+            card.addView(makeCompactButton("Sisip", Palette.ACCENT_TEAL, Color.WHITE) {
+                insertSuggestedReply(resolvedAnswer)
+            })
+            if (BubbleSplitter.split(resolvedAnswer).size > 1) {
+                card.addView(makeCompactButton("Pecah", Palette.BG_KEY_MOD, Color.parseColor(Palette.TEXT_PRIMARY)) {
+                    insertSplitBubbles(resolvedAnswer)
+                })
+            }
+            card.addView(makeCompactButton("VN", Palette.BG_KEY_MOD, Color.parseColor(Palette.ACCENT_TEAL_TEXT)) {
+                switchDrawer(DrawerMode.VOICE)
+                triggerTextToVoiceNote(resolvedAnswer, item.faqId)
+            })
+            candidateStrip.addView(card)
+        }
+    }
+
+    private fun insertSuggestedReply(text: String) {
+        val ic = currentInputConnection ?: return
+        if (replaceDraftOnInsert) {
+            replaceCurrentInputText(text)
+            replaceDraftOnInsert = false
+            activeSlashLen = 0
+        } else if (activeSlashLen > 0) {
+            ic.deleteSurroundingText(activeSlashLen, 0)
+            activeSlashLen = 0
+            ic.commitText(text, 1)
+        } else {
+            ic.commitText(text, 1)
+        }
+        candidateStrip.visibility = View.GONE
+        suggestBannerActive = false
+        rebuildToolbar()
+        switchDrawer(DrawerMode.QWERTY)
+    }
+
+    private fun maybeTriggerClipboardRecall(manual: Boolean) {
+        if (sensitiveLocked) return
         val allowed = prefs.getAllowedPackages()
         val desc = clipboardManager.primaryClipDescription
         val hasPlain = desc?.hasMimeType("text/plain") == true
@@ -453,67 +719,65 @@ class SmartCsImeService : InputMethodService() {
             )
             if (!ok) return
         } else if (!SensitiveFieldGuard.isAiAndClipboardAllowed(currentEditor, allowed)) {
-            showStatusStrip("Recall hanya aktif di WhatsApp, AnyChat, IG, Telegram, Messenger.")
+            showStatusStrip("AI Suggest hanya aktif di WhatsApp, AnyChat, IG, Telegram, Messenger.")
             return
         }
 
         val clipText = clipboardManager.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
         if (clipText.length < 3) {
-            if (manual) showStatusStrip("Copy pesan peserta dulu lalu tekan ✦ Recall.")
+            if (manual) showStatusStrip("Aktifkan Auto-Baca Chat di aplikasi OSEE, atau copy chat customer lalu tekan ✦ Suggest.")
             return
         }
         clipboardGate.markConsumed(ts)
-        showStatusStrip("Mencari jawaban FAQ terbaik...")
-
-        scope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { api.recall(clipText, topK = 3) } }
-            result.onSuccess { resp ->
-                if (resp.candidates.isEmpty()) {
-                    showStatusStrip("Belum ada FAQ cocok.")
-                } else {
-                    renderCandidateCards(
-                        resp.candidates.map {
-                            Triple(it.title, it.answerText, "${it.shortcut}  ${(it.score * 100).toInt()}%")
-                        },
-                        faqIds = resp.candidates.map { it.faqId },
-                    )
-                }
-            }.onFailure { err ->
-                val localMatches = SlashMatcher.searchOffline(cachedFaqs, clipText, limit = 3)
-                if (localMatches.isNotEmpty()) {
-                    renderCandidateCards(
-                        localMatches.map { Triple(it.title, it.answerText, "${it.shortcut}  Offline") },
-                        faqIds = localMatches.map { it.id },
-                    )
-                } else {
-                    showStatusStrip(if (err is TokenRevokedException) "Akses dicabut admin." else "Offline — gunakan tab FAQ lokal.")
-                }
-            }
-        }
+        val clipSnap = ChatContextSnapshot(
+            packageName = currentEditor?.packageName ?: "clipboard",
+            source = "clipboard",
+            senderName = null,
+            messages = listOf(ChatMessageItem("customer", clipText)),
+            timestampMs = System.currentTimeMillis(),
+        )
+        fetchAiSuggestionsForSnapshot(clipSnap, csDraft = null, force = true)
     }
 
     private fun checkOfflineSlashTrigger() {
         if (sensitiveLocked) return
         val ic = currentInputConnection ?: return
-        val before = ic.getTextBeforeCursor(48, 0)?.toString().orEmpty()
+        val before = ic.getTextBeforeCursor(56, 0)?.toString().orEmpty()
         val token = SlashMatcher.extractTrailingSlashToken(before)
-        if (token == null) {
-            if (activeSlashLen > 0) {
-                activeSlashLen = 0
-                if (pendingBubbles.isEmpty()) candidateStrip.visibility = View.GONE
+        if (token != null) {
+            activeSlashLen = token.length
+            replaceDraftOnInsert = false
+            val matches = SlashMatcher.searchOffline(cachedFaqs, token, limit = 3)
+            if (matches.isEmpty()) {
+                candidateStrip.visibility = View.GONE
+                return
             }
+            renderCandidateCards(
+                matches.map { Triple(it.title, it.answerText, "${it.shortcut}  Offline") },
+                faqIds = matches.map { it.id },
+            )
             return
         }
-        activeSlashLen = token.length
-        val matches = SlashMatcher.searchOffline(cachedFaqs, token, limit = 3)
-        if (matches.isEmpty()) {
-            candidateStrip.visibility = View.GONE
-            return
+
+        if (activeSlashLen > 0) {
+            activeSlashLen = 0
+            if (pendingBubbles.isEmpty()) candidateStrip.visibility = View.GONE
         }
-        renderCandidateCards(
-            matches.map { Triple(it.title, it.answerText, "${it.shortcut}  Offline") },
-            faqIds = matches.map { it.id },
-        )
+
+        // Zero-slash instant predictive CS replies while typing normal words
+        val trimmed = before.trim()
+        if (trimmed.length in 3..55 && pendingBubbles.isEmpty()) {
+            val quickMatches = SmartSuggestMatcher.suggestWhileTyping(cachedFaqs, trimmed, limit = 2)
+            if (quickMatches.isNotEmpty()) {
+                replaceDraftOnInsert = true
+                renderAiSuggestionCards(
+                    contextSnippet = trimmed,
+                    sourceTag = "Cepat",
+                    handoverFlag = false,
+                    suggestions = quickMatches.map { SuggestedReplyDto(it.style, it.label, it.text, it.faqId) },
+                )
+            }
+        }
     }
 
     private fun showStatusStrip(msg: String) {
@@ -637,18 +901,26 @@ class SmartCsImeService : InputMethodService() {
         val parts = BubbleSplitter.split(fullText, maxBubbles = 3)
         if (parts.isEmpty()) return
         val ic = currentInputConnection ?: return
-        if (activeSlashLen > 0) {
-            ic.deleteSurroundingText(activeSlashLen, 0)
+        if (replaceDraftOnInsert) {
+            replaceCurrentInputText(parts.first())
+            replaceDraftOnInsert = false
             activeSlashLen = 0
+        } else {
+            if (activeSlashLen > 0) {
+                ic.deleteSurroundingText(activeSlashLen, 0)
+                activeSlashLen = 0
+            }
+            ic.commitText(parts.first(), 1)
         }
         pendingBubbles.clear()
-        ic.commitText(parts.first(), 1)
         if (parts.size > 1) {
             parts.drop(1).forEach { pendingBubbles.addLast(it) }
             renderPendingBubbleBanner()
         } else {
             candidateStrip.visibility = View.GONE
         }
+        suggestBannerActive = false
+        rebuildToolbar()
         switchDrawer(DrawerMode.QWERTY)
     }
 
@@ -1277,7 +1549,7 @@ class SmartCsImeService : InputMethodService() {
             "SPACE" -> {
                 ic.commitText(" ", 1)
                 activeSlashLen = 0
-                if (pendingBubbles.isEmpty()) candidateStrip.visibility = View.GONE
+                checkOfflineSlashTrigger()
                 applyAutoCapitalization()
             }
             "ENTER" -> {

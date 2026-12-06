@@ -38,8 +38,8 @@ class Settings(BaseSettings):
     audio_ttl_hours: int = 24
     public_base_url: str = "http://127.0.0.1:8000"
     apk_download_url: str = (
-        "https://github.com/rein3400/smart-cs-keyboard/releases/download/v1.1.0/"
-        "osee-smart-cs-keyboard-v1.1.0.apk"
+        "https://github.com/rein3400/smart-cs-keyboard/releases/download/v1.2.0/"
+        "osee-smart-cs-keyboard-v1.2.0.apk"
     )
 
     bootstrap_admin_email: str = "admin@osee.co.id"
@@ -48,10 +48,12 @@ class Settings(BaseSettings):
     bootstrap_brand_name: str = "OSEE (Express English Hub & iBT)"
 
     embedding_provider: str = "local_hash"  # local_hash | gemini | openai
+    openrouter_api_key: str = ""
+    openrouter_model: str = ""
     gemini_api_key: str = ""
     openai_api_key: str = ""
     groq_api_key: str = ""
-    llm_provider: str = "deterministic"  # deterministic | gemini | groq | openai
+    llm_provider: str = "deterministic"  # deterministic | openrouter | gemini | groq | openai
 
     tts_provider: str = "edge"  # azure | elevenlabs | edge | mock_tone
     azure_speech_key: str = ""

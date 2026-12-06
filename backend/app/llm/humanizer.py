@@ -8,6 +8,7 @@ from typing import Literal
 import httpx
 
 from app.config import get_settings
+from app.llm.provider_config import OPENROUTER_DEFAULT_BASE_URL, RuntimeLlmConfig
 
 TonePreset = Literal["ramah_hangat", "santai_wa", "formal", "singkat"]
 
@@ -120,36 +121,35 @@ def _deterministic_humanize(draft_text: str, tone: TonePreset, default_greeting:
     return f"{prefix}{polished_dot}"
 
 
-async def _call_llm(prompt_system: str, prompt_user: str) -> str | None:
+async def _call_llm(
+    prompt_system: str,
+    prompt_user: str,
+    max_tokens: int = 240,
+    runtime_cfg: RuntimeLlmConfig | None = None,
+) -> str | None:
     settings = get_settings()
-    provider = settings.llm_provider.lower()
+    provider = (runtime_cfg.provider if runtime_cfg else settings.llm_provider).lower()
+    temperature = runtime_cfg.temperature if runtime_cfg else 0.35
 
-    if provider == "gemini" and settings.gemini_api_key:
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"gemini-2.5-flash-lite:generateContent?key={settings.gemini_api_key}"
-        )
-        async with httpx.AsyncClient(timeout=8.0) as client:
+    if provider == "openrouter":
+        api_key = (runtime_cfg.api_key if runtime_cfg else settings.openrouter_api_key).strip()
+        model = (runtime_cfg.model if runtime_cfg else settings.openrouter_model).strip()
+        if not api_key or not model:
+            return None
+        url = (runtime_cfg.base_url if runtime_cfg and runtime_cfg.base_url else OPENROUTER_DEFAULT_BASE_URL).strip()
+        async with httpx.AsyncClient(timeout=12.0) as client:
             r = await client.post(
                 url,
-                json={
-                    "systemInstruction": {"parts": [{"text": prompt_system}]},
-                    "contents": [{"role": "user", "parts": [{"text": prompt_user}]}],
-                    "generationConfig": {"temperature": 0.35, "maxOutputTokens": 240},
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                    "HTTP-Referer": settings.public_base_url,
+                    "X-Title": settings.app_name,
                 },
-            )
-            r.raise_for_status()
-            return r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
-
-    if provider == "groq" and settings.groq_api_key:
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            r = await client.post(
-                "https://api.groq.com/openai/v1/chat/completions",
-                headers={"Authorization": f"Bearer {settings.groq_api_key}"},
                 json={
-                    "model": "llama-3.3-70b-versatile",
-                    "temperature": 0.35,
-                    "max_tokens": 240,
+                    "model": model,
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
                     "messages": [
                         {"role": "system", "content": prompt_system},
                         {"role": "user", "content": prompt_user},
@@ -159,15 +159,62 @@ async def _call_llm(prompt_system: str, prompt_user: str) -> str | None:
             r.raise_for_status()
             return r.json()["choices"][0]["message"]["content"].strip()
 
-    if provider == "openai" and settings.openai_api_key:
-        async with httpx.AsyncClient(timeout=8.0) as client:
+    if provider == "gemini":
+        api_key = (runtime_cfg.api_key if runtime_cfg else settings.gemini_api_key).strip()
+        if not api_key:
+            return None
+        model = (runtime_cfg.model if runtime_cfg and runtime_cfg.model else "gemini-2.5-flash-lite").strip()
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model}:generateContent?key={api_key}"
+        )
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            r = await client.post(
+                url,
+                json={
+                    "systemInstruction": {"parts": [{"text": prompt_system}]},
+                    "contents": [{"role": "user", "parts": [{"text": prompt_user}]}],
+                    "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens},
+                },
+            )
+            r.raise_for_status()
+            return r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+
+    if provider == "groq":
+        api_key = (runtime_cfg.api_key if runtime_cfg else settings.groq_api_key).strip()
+        if not api_key:
+            return None
+        model = (runtime_cfg.model if runtime_cfg and runtime_cfg.model else "llama-3.3-70b-versatile").strip()
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            r = await client.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={"Authorization": f"Bearer {api_key}"},
+                json={
+                    "model": model,
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                    "messages": [
+                        {"role": "system", "content": prompt_system},
+                        {"role": "user", "content": prompt_user},
+                    ],
+                },
+            )
+            r.raise_for_status()
+            return r.json()["choices"][0]["message"]["content"].strip()
+
+    if provider == "openai":
+        api_key = (runtime_cfg.api_key if runtime_cfg else settings.openai_api_key).strip()
+        if not api_key:
+            return None
+        model = (runtime_cfg.model if runtime_cfg and runtime_cfg.model else "gpt-4o-mini").strip()
+        async with httpx.AsyncClient(timeout=10.0) as client:
             r = await client.post(
                 "https://api.openai.com/v1/chat/completions",
-                headers={"Authorization": f"Bearer {settings.openai_api_key}"},
+                headers={"Authorization": f"Bearer {api_key}"},
                 json={
-                    "model": "gpt-4o-mini",
-                    "temperature": 0.35,
-                    "max_tokens": 240,
+                    "model": model,
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
                     "messages": [
                         {"role": "system", "content": prompt_system},
                         {"role": "user", "content": prompt_user},
@@ -186,6 +233,7 @@ async def humanize_draft(
     context_question: str | None = None,
     brand_rules: str = "",
     default_greeting: str = "Halo Kak",
+    runtime_cfg: RuntimeLlmConfig | None = None,
 ) -> tuple[str, int, str]:
     """Rewrite CS rough notes into natural Indonesian WA copy without fabricating numbers/facts."""
     t0 = time.perf_counter()
@@ -205,9 +253,10 @@ async def humanize_draft(
         user_prompt = f"Pertanyaan peserta: {context_question}\n{user_prompt}"
 
     used_provider = "deterministic"
+    active_provider = (runtime_cfg.provider if runtime_cfg else get_settings().llm_provider).lower()
     candidate: str | None = None
     try:
-        candidate = await _call_llm(system_prompt, user_prompt)
+        candidate = await _call_llm(system_prompt, user_prompt, runtime_cfg=runtime_cfg)
     except Exception:
         candidate = None
 
@@ -215,7 +264,7 @@ async def humanize_draft(
         candidate = _strip_robotic_openers(candidate.strip('"\' '))
         # Anti-hallucination verification: every number/price/date from draft MUST survive
         if required_nums.issubset(_extract_numeric_tokens(candidate)):
-            used_provider = get_settings().llm_provider.lower()
+            used_provider = active_provider
             ms = max(1, int((time.perf_counter() - t0) * 1000))
             return candidate, ms, used_provider
 

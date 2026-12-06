@@ -28,6 +28,10 @@ class AuthPrefs(context: Context) {
         get() = prefs.getString("user_email", "") ?: ""
         set(v) = prefs.edit().putString("user_email", v).apply()
 
+    var userRole: String
+        get() = prefs.getString("user_role", "cs") ?: "cs"
+        set(v) = prefs.edit().putString("user_role", v).apply()
+
     var syncVersion: Long
         get() = prefs.getLong("sync_version", 0L)
         set(v) = prefs.edit().putLong("sync_version", v).apply()
@@ -77,6 +81,7 @@ class AuthPrefs(context: Context) {
         prefs.edit()
             .remove("access_token")
             .remove("refresh_token")
+            .remove("user_role")
             .remove("sync_version")
             .remove("personas_json")
             .remove("active_persona_id")

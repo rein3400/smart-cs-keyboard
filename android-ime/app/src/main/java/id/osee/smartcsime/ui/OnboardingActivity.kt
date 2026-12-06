@@ -9,24 +9,37 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.provider.Settings
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.InputMethodManager
+import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import id.osee.smartcsime.data.AiConfigPolicy
 import id.osee.smartcsime.data.ApiClient
 import id.osee.smartcsime.data.AuthPrefs
 import id.osee.smartcsime.data.LocalFaqStore
+import id.osee.smartcsime.data.OpenRouterModelItemDto
+import id.osee.smartcsime.reader.ChatContextStore
+import id.osee.smartcsime.reader.ChatMessageItem
+import id.osee.smartcsime.reader.ChatNotificationListenerService
+import id.osee.smartcsime.reader.ChatScreenReaderService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -63,6 +76,14 @@ class OnboardingActivity : AppCompatActivity() {
     private lateinit var statusTv: TextView
     private lateinit var micBadgeTv: TextView
     private lateinit var imeBadgeTv: TextView
+    private lateinit var autoReadBadgeTv: TextView
+    private lateinit var aiConfigCard: LinearLayout
+    private lateinit var aiConfigBadgeTv: TextView
+    private lateinit var aiProviderRow: LinearLayout
+    private lateinit var aiModelInput: EditText
+    private lateinit var aiKeyInput: EditText
+    private lateinit var aiSaveBtn: TextView
+    private var selectedAiProvider: String = "openrouter"
 
     private val requestMicPerm = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -110,7 +131,7 @@ class OnboardingActivity : AppCompatActivity() {
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         })
         titleCol.addView(TextView(this).apply {
-            text = "AI FAQ Recall • Voice Note Persona • v1.1.0"
+            text = "AI Chat Suggest • FAQ Recall • Voice Note • v1.2.0"
             setTextColor(Color.parseColor(UI.MUTED))
             textSize = 12f
         })
@@ -173,6 +194,7 @@ class OnboardingActivity : AppCompatActivity() {
                     statusTv.text = "Berhasil masuk sebagai ${login.user.fullName}.\n" +
                         "Tersinkronisasi ${faqStore.countActive()} FAQ offline (v${sync.serverVersion}) & ${sync.personas.size} persona suara."
                     refreshReadinessUI()
+                    loadAdminAiConfigIfAuthorized()
                 }.onFailure { err ->
                     statusTv.text = "Gagal login/sync: ${err.message}"
                 }
@@ -246,20 +268,177 @@ class OnboardingActivity : AppCompatActivity() {
         })
         root.addView(card2)
 
-        // Card 3: Built-In Live Keyboard Sandbox
-        val card3 = makeSectionCard("3. Uji Coba Keyboard Langsung", "Tap kolom di bawah lalu ketik /biaya atau coba tombol Nada, Emoji, & Voice Note.")
-        val sandboxInput = makeInput("Ketik /biaya-itp di sini untuk tes langsung...", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE).apply {
+        // Card 2B: Auto-Baca Chat Customer untuk AI Suggests (Zero Copy-Paste)
+        val cardAutoRead = makeSectionCard(
+            "3. Auto-Baca Chat Customer (AI Suggests)",
+            "Aktifkan agar AI langsung membaca pesan customer di WA/AnyChat/IG dan memunculkan 3 opsi balasan siap tap tanpa copy-paste.",
+        )
+        autoReadBadgeTv = makeStatusBadge()
+        cardAutoRead.addView(autoReadBadgeTv)
+        val autoReadRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        autoReadRow.addView(makePrimaryButton("Baca Layar Chat") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }.apply { layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(6) } })
+        autoReadRow.addView(makeSecondaryButton("Baca Notifikasi") {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }.apply { layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(6) } })
+        cardAutoRead.addView(autoReadRow)
+        cardAutoRead.addView(TextView(this).apply {
+            text = "Tips Android 13+: jika tombol Aksesibilitas terkunci untuk APK internal, buka Info Aplikasi → ⋮ kanan atas → Izinkan pengaturan terbatas."
+            setTextColor(Color.parseColor(UI.MUTED))
+            textSize = 11.5f
+            setLineSpacing(dp(2).toFloat(), 1f)
+        })
+        root.addView(cardAutoRead)
+
+        // Card 4: Built-In Live AI Suggest & Keyboard Sandbox
+        val card3 = makeSectionCard(
+            "4. Simulasi AI Suggest Langsung",
+            "Pilih pesan customer di bawah, lalu tap kolom balas — keyboard akan otomatis menampilkan 3 saran balasan AI.",
+        )
+        val simPreviewTv = TextView(this).apply {
+            text = "Chat customer aktif: \"Min biaya TOEFL ITP brp ya?\""
+            setTextColor(Color.parseColor(UI.TEAL))
+            textSize = 12f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            background = outlinedCard(UI.TEAL_SOFT, UI.TEAL_BORDER, 10f)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
+        }
+        val sandboxInput = makeInput("Tap di sini — 3 AI Suggest langsung muncul di atas keyboard...", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE).apply {
             minLines = 2
             gravity = Gravity.TOP or Gravity.START
         }
+        val sampleCustomerChats = listOf(
+            "Biaya ITP" to "Min biaya TOEFL ITP brp ya?",
+            "Jadwal Tes" to "Jadwal tes TOEFL ITP sabtu minggu masih ada?",
+            "Sudah TF" to "Kak saya udah transfer ya barusan",
+        )
+        val sampleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
+        }
+        for ((chipLabel, chatMsg) in sampleCustomerChats) {
+            sampleRow.addView(makeSecondaryButton(chipLabel) {
+                simPreviewTv.text = "Chat customer aktif: \"$chatMsg\""
+                ChatContextStore.updateFromSandbox(
+                    messages = listOf(ChatMessageItem("customer", chatMsg)),
+                    senderName = "Simulasi Peserta",
+                )
+                sandboxInput.setText("")
+                sandboxInput.requestFocus()
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                imm.showSoftInput(sandboxInput, InputMethodManager.SHOW_IMPLICIT)
+            }.apply {
+                textSize = 12f
+                layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f).apply {
+                    leftMargin = dp(2)
+                    rightMargin = dp(2)
+                }
+            })
+        }
+        // Pre-seed default sandbox customer message so tapping input immediately demonstrates AI Suggest
+        ChatContextStore.updateFromSandbox(
+            messages = listOf(ChatMessageItem("customer", sampleCustomerChats.first().second)),
+            senderName = "Simulasi Peserta",
+        )
+        card3.addView(sampleRow)
+        card3.addView(simPreviewTv)
         card3.addView(sandboxInput)
         root.addView(card3)
 
-        // Card 4: Privacy Summary
+        // Card 5: Admin-Only OpenRouter / AI Provider Configuration UI
+        aiConfigCard = makeSectionCard(
+            "5. AI Provider (OpenRouter) — Admin",
+            "Pilih sendiri model OpenRouter langsung dari katalog live, isi API key (terenkripsi di server), dan berlaku untuk seluruh tim CS.",
+        ).apply { visibility = View.GONE }
+        aiConfigBadgeTv = makeStatusBadge().apply {
+            text = "Memuat konfigurasi AI server..."
+            setTextColor(Color.parseColor(UI.MUTED))
+            background = outlinedCard(UI.BG, UI.BORDER, 10f)
+        }
+        aiConfigCard.addView(aiConfigBadgeTv)
+
+        val providerScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(0, dp(10), 0, dp(10))
+        }
+        aiProviderRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        providerScroll.addView(aiProviderRow)
+        aiConfigCard.addView(providerScroll)
+        rebuildAiProviderChips()
+
+        aiModelInput = makeInput("Pilih model dari katalog OpenRouter atau ketik slug...", "", InputType.TYPE_CLASS_TEXT).apply {
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: Editable?) {
+                    refreshAiSaveButtonState()
+                }
+            })
+        }
+        aiKeyInput = makeInput("OpenRouter API Key (sk-or-v1-... • kosongkan untuk simpan key lama)", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        aiConfigCard.addView(aiModelInput)
+
+        val pickModelBtn = makeSecondaryButton("🔍 Pilih Model OpenRouter (Katalog Live)") {
+            openOpenRouterModelPickerDialog()
+        }.apply {
+            setTextColor(Color.parseColor(UI.TEAL))
+            background = outlinedCard(UI.TEAL_SOFT, UI.TEAL_BORDER, 12f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(42),
+            ).apply { bottomMargin = dp(10) }
+        }
+        aiConfigCard.addView(pickModelBtn)
+        aiConfigCard.addView(aiKeyInput)
+
+        aiSaveBtn = makePrimaryButton("Simpan AI Provider") {
+            val model = aiModelInput.text.toString().trim()
+            val errMsg = AiConfigPolicy.validationError(selectedAiProvider, model)
+            if (errMsg != null) {
+                aiConfigBadgeTv.text = errMsg
+                aiConfigBadgeTv.setTextColor(Color.parseColor(UI.AMBER_TEXT))
+                aiConfigBadgeTv.background = outlinedCard(UI.AMBER_BG, "#FDE68A", 10f)
+                return@makePrimaryButton
+            }
+            val key = aiKeyInput.text.toString().trim().ifBlank { null }
+            aiConfigBadgeTv.text = "Menyimpan pengaturan AI ($selectedAiProvider)..."
+            scope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    runCatching { api.updateAiConfig(selectedAiProvider, model, apiKey = key) }
+                }
+                res.onSuccess { dto ->
+                    aiKeyInput.setText("")
+                    applyAiConfigBadge(dto.provider, dto.model, dto.hasApiKey, dto.apiKeyMasked)
+                    refreshAiSaveButtonState()
+                    val modelLabel = dto.model.ifBlank { "lokal" }
+                    statusTv.text = "AI Provider tersimpan: ${dto.provider.uppercase()} ($modelLabel)."
+                }.onFailure { err ->
+                    aiConfigBadgeTv.text = "Gagal simpan AI Provider: ${err.message}"
+                    aiConfigBadgeTv.setTextColor(Color.parseColor(UI.AMBER_TEXT))
+                    aiConfigBadgeTv.background = outlinedCard(UI.AMBER_BG, "#FDE68A", 10f)
+                }
+            }
+        }
+        aiConfigCard.addView(aiSaveBtn)
+        refreshAiSaveButtonState()
+        root.addView(aiConfigCard)
+
+        // Card 6: Privacy Summary
         val card4 = makeSectionCard("Proteksi Privasi Otomatis", null)
         card4.addView(TextView(this).apply {
-            text = "• AI & clipboard mati total pada kolom Password, PIN, OTP, dan aplikasi Mobile Banking.\n" +
-                "• Clipboard hanya dibaca pada WhatsApp, WA Business, AnyChat, IG, Telegram, & Messenger.\n" +
+            text = "• AI, auto-baca chat, & clipboard mati total pada kolom Password, PIN, OTP, dan aplikasi Mobile Banking.\n" +
+                "• Auto-baca chat hanya aktif di WhatsApp, WA Business, AnyChat, IG, Telegram, & Messenger; chat hanya di RAM (Zero-PII).\n" +
                 "• Tekan 🌐 di pojok kanan keyboard untuk kembali ke Gboard dalam 1 ketukan."
             setTextColor(Color.parseColor(UI.MUTED))
             textSize = 12f
@@ -275,6 +454,264 @@ class OnboardingActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshReadinessUI()
+        loadAdminAiConfigIfAuthorized()
+    }
+
+    private fun rebuildAiProviderChips() {
+        if (!::aiProviderRow.isInitialized) return
+        aiProviderRow.removeAllViews()
+        val providers = listOf(
+            "openrouter" to "OpenRouter",
+            "gemini" to "Gemini",
+            "groq" to "Groq",
+            "openai" to "OpenAI",
+            "deterministic" to "Offline",
+        )
+        for ((code, label) in providers) {
+            val active = selectedAiProvider == code
+            aiProviderRow.addView(TextView(this).apply {
+                text = label
+                setTextColor(Color.parseColor(if (active) "#FFFFFF" else UI.INK))
+                textSize = 12f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                gravity = Gravity.CENTER
+                background = if (active) solidRounded(UI.TEAL, 16f) else outlinedCard(UI.CARD, UI.INPUT_BORDER, 16f)
+                setPadding(dp(12), dp(7), dp(12), dp(7))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { rightMargin = dp(6) }
+                setOnClickListener {
+                    selectedAiProvider = code
+                    rebuildAiProviderChips()
+                    refreshAiSaveButtonState()
+                }
+            })
+        }
+    }
+
+    private fun refreshAiSaveButtonState() {
+        if (!::aiSaveBtn.isInitialized || !::aiModelInput.isInitialized) return
+        val canSave = AiConfigPolicy.canSave(selectedAiProvider, aiModelInput.text.toString())
+        aiSaveBtn.isEnabled = canSave
+        aiSaveBtn.alpha = if (canSave) 1.0f else 0.45f
+        aiSaveBtn.text = if (canSave) "Simpan AI Provider" else "Pilih Model Dulu untuk Simpan"
+    }
+
+    private fun openOpenRouterModelPickerDialog() {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(8))
+            setBackgroundColor(Color.parseColor(UI.BG))
+        }
+
+        val searchInput = makeInput("Cari model (gemini, claude, gpt, llama, qwen, deepseek)...", "", InputType.TYPE_CLASS_TEXT)
+        container.addView(searchInput)
+
+        val filterRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
+        }
+        val freeOnlyCheck = CheckBox(this).apply {
+            text = "Gratis (:free)"
+            setTextColor(Color.parseColor(UI.INK))
+            textSize = 12.5f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        var fetchJob: Job? = null
+        lateinit var dialog: AlertDialog
+        val dialogStatusTv = TextView(this).apply {
+            text = "Memuat katalog model live dari OpenRouter..."
+            setTextColor(Color.parseColor(UI.MUTED))
+            textSize = 11.5f
+            setPadding(0, 0, 0, dp(8))
+        }
+        val listHolder = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        fun renderModelList(models: List<OpenRouterModelItemDto>, err: String?) {
+            listHolder.removeAllViews()
+            if (!err.isNullOrBlank() && models.isEmpty()) {
+                dialogStatusTv.text = err
+                dialogStatusTv.setTextColor(Color.parseColor(UI.AMBER_TEXT))
+                return
+            }
+            if (models.isEmpty()) {
+                dialogStatusTv.text = "Tidak ada model cocok. Coba kata kunci lain atau ketik slug manual."
+                dialogStatusTv.setTextColor(Color.parseColor(UI.MUTED))
+                return
+            }
+            val currentSlug = aiModelInput.text.toString().trim()
+            dialogStatusTv.text = "Menampilkan ${models.size} model — tap salah satu untuk memilih"
+            dialogStatusTv.setTextColor(Color.parseColor(UI.MUTED))
+
+            for (item in models) {
+                val isSelected = item.id.equals(currentSlug, ignoreCase = true)
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = outlinedCard(
+                        if (isSelected) UI.TEAL_SOFT else UI.CARD,
+                        if (isSelected) UI.TEAL else UI.BORDER,
+                        10f,
+                    )
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply { bottomMargin = dp(6) }
+                    setOnClickListener {
+                        selectedAiProvider = "openrouter"
+                        rebuildAiProviderChips()
+                        aiModelInput.setText(item.id)
+                        refreshAiSaveButtonState()
+                        dialog.dismiss()
+                    }
+                }
+
+                val topRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                topRow.addView(TextView(this).apply {
+                    text = item.name.ifBlank { item.id }
+                    setTextColor(Color.parseColor(UI.INK))
+                    textSize = 13f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        rightMargin = dp(8)
+                    }
+                })
+                val priceLabel = AiConfigPolicy.formatPricingBadge(item)
+                if (priceLabel.isNotEmpty()) {
+                    topRow.addView(TextView(this).apply {
+                        text = priceLabel
+                        textSize = 10.5f
+                        typeface = Typeface.create("sans-serif-medium", if (item.isFree) Typeface.BOLD else Typeface.NORMAL)
+                        setTextColor(Color.parseColor(if (item.isFree) UI.GREEN_TEXT else UI.MUTED))
+                        background = outlinedCard(
+                            if (item.isFree) UI.GREEN_BG else UI.BG,
+                            if (item.isFree) "#A7F3D0" else UI.BORDER,
+                            8f,
+                        )
+                        setPadding(dp(6), dp(2), dp(6), dp(2))
+                    })
+                }
+                card.addView(topRow)
+
+                val metaParts = buildList {
+                    add(item.id)
+                    val ctxText = AiConfigPolicy.formatContextLength(item.contextLength)
+                    if (ctxText.isNotEmpty()) add(ctxText)
+                }
+                card.addView(TextView(this).apply {
+                    text = metaParts.joinToString("  •  ")
+                    setTextColor(Color.parseColor(UI.TEAL))
+                    textSize = 11f
+                    typeface = Typeface.MONOSPACE
+                    setPadding(0, dp(4), 0, 0)
+                })
+                listHolder.addView(card)
+            }
+        }
+
+        fun loadModels(refresh: Boolean = false, debounceMs: Long = 0L) {
+            fetchJob?.cancel()
+            fetchJob = scope.launch {
+                if (debounceMs > 0L) delay(debounceMs)
+                val q = searchInput.text.toString().trim()
+                val freeOnly = freeOnlyCheck.isChecked
+                dialogStatusTv.text = "Memuat katalog OpenRouter..."
+                dialogStatusTv.setTextColor(Color.parseColor(UI.MUTED))
+                val res = withContext(Dispatchers.IO) {
+                    runCatching { api.listOpenRouterModels(q = q, freeOnly = freeOnly, limit = 80, refresh = refresh) }
+                }
+                res.onSuccess { dto ->
+                    renderModelList(dto.models, dto.error)
+                }.onFailure { err ->
+                    renderModelList(emptyList(), "Gagal memuat katalog OpenRouter: ${err.message}")
+                }
+            }
+        }
+
+        val reloadBtn = makeSecondaryButton("↻ Muat Ulang") {
+            loadModels(refresh = true)
+        }.apply {
+            textSize = 12f
+            layoutParams = LinearLayout.LayoutParams(dp(116), dp(36))
+        }
+        filterRow.addView(freeOnlyCheck)
+        filterRow.addView(reloadBtn)
+        container.addView(filterRow)
+        container.addView(dialogStatusTv)
+
+        val listScroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(360),
+            )
+            addView(listHolder)
+        }
+        container.addView(listScroll)
+
+        searchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                loadModels(refresh = false, debounceMs = 280L)
+            }
+        })
+        freeOnlyCheck.setOnCheckedChangeListener { _, _ ->
+            loadModels(refresh = false)
+        }
+
+        dialog = AlertDialog.Builder(this)
+            .setTitle("Pilih Model OpenRouter")
+            .setView(container)
+            .setNegativeButton("Tutup", null)
+            .create()
+        dialog.setOnDismissListener { fetchJob?.cancel() }
+        dialog.show()
+        loadModels(refresh = false)
+    }
+
+    private fun applyAiConfigBadge(provider: String, model: String, hasKey: Boolean, masked: String) {
+        val activeOnline = provider != "deterministic" && hasKey && model.isNotBlank()
+        aiConfigBadgeTv.text = when {
+            activeOnline -> "✓ Aktif: ${provider.uppercase()} • $model ($masked)"
+            provider == "deterministic" -> "● Mode Lokal (Deterministic Rp 0) — pilih OpenRouter untuk AI penuh"
+            model.isBlank() -> "● ${provider.uppercase()} dipilih — model belum dipilih (wajib pilih dulu)"
+            else -> "● ${provider.uppercase()} dipilih ($model), tapi API key belum diisi"
+        }
+        aiConfigBadgeTv.setTextColor(Color.parseColor(if (activeOnline) UI.GREEN_TEXT else UI.AMBER_TEXT))
+        aiConfigBadgeTv.background = outlinedCard(
+            if (activeOnline) UI.GREEN_BG else UI.AMBER_BG,
+            if (activeOnline) "#A7F3D0" else "#FDE68A",
+            10f,
+        )
+    }
+
+    private fun loadAdminAiConfigIfAuthorized() {
+        if (!::aiConfigCard.isInitialized) return
+        val isAdmin = prefs.isLoggedIn() && prefs.userRole.equals("admin", ignoreCase = true)
+        aiConfigCard.visibility = if (isAdmin) View.VISIBLE else View.GONE
+        if (!isAdmin) return
+        scope.launch {
+            val res = withContext(Dispatchers.IO) { runCatching { api.getAiConfig() } }
+            res.onSuccess { dto ->
+                selectedAiProvider = dto.provider
+                rebuildAiProviderChips()
+                if (aiModelInput.text.isNullOrBlank()) {
+                    aiModelInput.setText(dto.model)
+                }
+                applyAiConfigBadge(dto.provider, dto.model, dto.hasApiKey, dto.apiKeyMasked)
+                refreshAiSaveButtonState()
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -295,6 +732,9 @@ class OnboardingActivity : AppCompatActivity() {
         val loggedIn = prefs.isLoggedIn()
         val synced = faqStore.countActive() > 0
         val imeOn = isImeEnabled()
+        val screenReaderOn = ChatScreenReaderService.isEnabled(this)
+        val notifReaderOn = ChatNotificationListenerService.isEnabled(this)
+        val autoReadOn = screenReaderOn || notifReaderOn
         val micOn = isMicGranted()
 
         checklistRow.removeAllViews()
@@ -302,17 +742,18 @@ class OnboardingActivity : AppCompatActivity() {
             "Login" to loggedIn,
             "Sync" to synced,
             "IME" to imeOn,
+            "Baca" to autoReadOn,
             "Mic" to micOn,
         )
         for ((label, done) in steps) {
             checklistRow.addView(TextView(this).apply {
                 text = if (done) "✓ $label" else "• $label"
                 setTextColor(Color.parseColor(if (done) UI.GREEN_TEXT else UI.MUTED))
-                textSize = 11.5f
+                textSize = 11f
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 gravity = Gravity.CENTER
                 background = outlinedCard(if (done) UI.GREEN_BG else UI.CARD, if (done) "#A7F3D0" else UI.BORDER, 16f)
-                setPadding(dp(6), dp(6), dp(6), dp(6))
+                setPadding(dp(4), dp(6), dp(4), dp(6))
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                     leftMargin = dp(2)
                     rightMargin = dp(2)
@@ -329,6 +770,14 @@ class OnboardingActivity : AppCompatActivity() {
         imeBadgeTv.text = if (imeOn) "✓ Keyboard OSEE sudah aktif di Pengaturan Android" else "● Keyboard OSEE belum diaktifkan di Pengaturan Android"
         imeBadgeTv.setTextColor(Color.parseColor(if (imeOn) UI.GREEN_TEXT else UI.AMBER_TEXT))
         imeBadgeTv.background = outlinedCard(if (imeOn) UI.GREEN_BG else UI.AMBER_BG, if (imeOn) "#A7F3D0" else "#FDE68A", 10f)
+
+        autoReadBadgeTv.text = when {
+            screenReaderOn -> "✓ Auto-Baca Layar Chat aktif (AI langsung baca WA/AnyChat/IG)"
+            notifReaderOn -> "✓ Auto-Baca Notifikasi aktif (aktifkan Baca Layar agar chat lama juga terbaca)"
+            else -> "● Auto-Baca Chat belum aktif — aktifkan Baca Layar agar CS 0 copy-paste"
+        }
+        autoReadBadgeTv.setTextColor(Color.parseColor(if (autoReadOn) UI.GREEN_TEXT else UI.AMBER_TEXT))
+        autoReadBadgeTv.background = outlinedCard(if (autoReadOn) UI.GREEN_BG else UI.AMBER_BG, if (autoReadOn) "#A7F3D0" else "#FDE68A", 10f)
 
         micBadgeTv.text = if (micOn) "✓ Izin Mikrofon aktif (Voice Note siap)" else "● Izin Mikrofon belum aktif (diperlukan untuk rekam VN)"
         micBadgeTv.setTextColor(Color.parseColor(if (micOn) UI.GREEN_TEXT else UI.AMBER_TEXT))
