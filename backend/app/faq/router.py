@@ -117,9 +117,11 @@ async def sync_bootstrap(
         await session.execute(
             select(VoicePersona)
             .where(VoicePersona.brand_id == brand.id, VoicePersona.is_active.is_(True))
-            .order_by(VoicePersona.code.asc())
+            .order_by(VoicePersona.code.desc())
         )
     ).scalars().all()
+    # Always prioritize female default persona (cs_wanita_ramah) first for CS onboarding
+    personas.sort(key=lambda p: (0 if p.code == "cs_wanita_ramah" else (1 if "wanita" in p.code else 2), p.code))
 
     return BootstrapSyncResponse(
         server_version=server_ver,

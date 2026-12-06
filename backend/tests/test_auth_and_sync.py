@@ -90,6 +90,7 @@ async def test_faq_crud_and_delta_sync_versions(client: AsyncClient):
     d0 = r0.json()
     assert len(d0["faqs"]) >= 25
     assert len(d0["personas"]) >= 2
+    assert d0["personas"][0]["code"] == "cs_wanita_ramah"
     assert "com.whatsapp" in d0["allowed_packages"]
     v0 = d0["server_version"]
     assert v0 > 0

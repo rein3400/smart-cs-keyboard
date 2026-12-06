@@ -1197,6 +1197,7 @@ class SmartCsImeService : InputMethodService() {
                     textSize = when (k) {
                         "SPACE" -> 12f
                         "123", "ABC" -> 13f
+                        "SHIFT", "DEL", "ENTER" -> 20f
                         else -> 17f
                     }
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
